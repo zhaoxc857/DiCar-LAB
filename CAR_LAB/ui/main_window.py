@@ -193,7 +193,7 @@ class MainWindow(QMainWindow):
         self.mode.currentTextChanged.connect(self._update_connection_fields)
 
         self.connect_btn = QPushButton("连接"); self.connect_btn.setObjectName("primary"); self.connect_btn.clicked.connect(self._connect); row.addWidget(self.connect_btn)
-        self.disconnect_btn = QPushButton("断开"); self.disconnect_btn.clicked.connect(self.transport.disconnect); row.addWidget(self.disconnect_btn)
+        self.disconnect_btn = QPushButton("断开"); self.disconnect_btn.clicked.connect(self._safe_disconnect); row.addWidget(self.disconnect_btn)
         self.estop = QPushButton("急停"); self.estop.setObjectName("danger"); self.estop.clicked.connect(lambda:self.transport.command("emergency_stop", True)); row.addWidget(self.estop)
         row.addStretch(1)
         self.vehicle_hint = QLabel(""); self.vehicle_hint.setObjectName("muted"); row.addWidget(self.vehicle_hint)
@@ -370,6 +370,21 @@ class MainWindow(QMainWindow):
             cfg = load_vehicle_config(path)
         except Exception as e:
             QMessageBox.warning(self, "车型配置读取失败", str(e)); return
+        config_errors = [x for x in validate_vehicle_config(cfg)
+                         if x.get("severity") == "error"]
+        if config_errors:
+            # P2-4 fail-closed：错误配置上运行真实运动/烧录有物理风险，
+            # 阻止切换并要求先修配置（header 红字会同步显示详情）。
+            QMessageBox.warning(
+                self, "车型配置错误",
+                "该车型配置存在错误，已阻止切换（避免在损坏配置上运行）：\n\n"
+                + "\n".join(x["message"] for x in config_errors[:8]))
+            self._restore_vehicle_selection()
+            return
+        if not self._prepare_to_stop("切换车型"):
+            # 用户取消：还原车型选择，不销毁当前页面
+            self._restore_vehicle_selection()
+            return
         self.settings.setValue("vehicle/last", str(path))
         if self.transport.connected:
             self.transport.disconnect()
@@ -449,3 +464,66 @@ class MainWindow(QMainWindow):
         if typ == "transport_error":
             self.status.setText("通信错误: " + str(data.get("message", ""))); self.status.setObjectName("statusBad")
             self.status.style().unpolish(self.status); self.status.style().polish(self.status)
+
+    def _restore_vehicle_selection(self):
+        """把车型下拉还原到当前生效配置（切换被取消/拒绝时）。"""
+        old = str(self.config.get("_path", ""))
+        self.vehicle_combo.blockSignals(True)
+        for i in range(self.vehicle_combo.count()):
+            if str(self.vehicle_combo.itemData(i)) == old:
+                self.vehicle_combo.setCurrentIndex(i)
+                break
+        self.vehicle_combo.blockSignals(False)
+
+    # -- P0-2 安全收口：切车型 / 断开 / 关窗前统一急停 -------------------
+
+    def _busy_pages(self):
+        """当前处于「运动任务进行中」的页面（实现了 is_busy()）。"""
+        busy = []
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            is_busy = getattr(w, "is_busy", None)
+            if callable(is_busy) and is_busy():
+                busy.append(w)
+        return busy
+
+    def _prepare_to_stop(self, action_label):
+        """运动任务进行中要执行切车型/断开/关窗：先确认并安全停止。
+
+        仿真车无物理风险，直接 dispose 不打扰；实车有进行中运动时弹确认，
+        同意后先对忙碌页面逐一 dispose()（各自发急停）再放行。
+        """
+        if self.transport.kind == "sim":
+            for w in self._busy_pages():
+                dispose = getattr(w, "dispose", None)
+                if callable(dispose):
+                    dispose()
+            return True
+        busy = self._busy_pages()
+        if not busy:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "安全确认",
+            f"有运动任务正在进行（{action_label}）。\n\n"
+            f"继续将先发送急停再执行操作。确定继续吗？",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        for w in busy:
+            dispose = getattr(w, "dispose", None)
+            if callable(dispose):
+                dispose()
+        return True
+
+    def _safe_disconnect(self):
+        """断开连接前先安全停止进行中的运动任务。"""
+        if not self._prepare_to_stop("断开连接"):
+            return
+        self.transport.disconnect()
+
+    def closeEvent(self, event):
+        if not self._prepare_to_stop("关闭窗口"):
+            event.ignore()
+            return
+        super().closeEvent(event)

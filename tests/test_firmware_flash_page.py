@@ -8,6 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "CAR_LAB"))
 
+from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import QApplication
 
 from core.flash_job import FlashJobState, FlashState
@@ -110,6 +111,169 @@ class FirmwareFlashPageTests(unittest.TestCase):
         self.assertIn("128KB", page.reason_label.text())
         self.assertEqual(FlashState.IDLE, page.state.state)
         self.assertIsNone(page.worker)
+
+
+class FirmwareMspm0ValidationTests(unittest.TestCase):
+    """P0-1 + P1-2 回归防线：空/错格式镜像拒绝、二次确认关卡、dispose 收尾。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        import tempfile
+
+        from core.firmware_store import FirmwareStore
+
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.store = FirmwareStore(base / "lib.db", base / "library")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _make_page(self):
+        return FirmwareFlashPage(
+            {
+                "vehicle": {"id": "vtest", "display_name": "TI MSPM0 双电机智能车"},
+                "flash": {"family": "MSPM0G3507"},
+            },
+            transport=None,
+            flash_backend=None,
+            firmware_store=self.store,
+        )
+
+    def _touch(self, name, data):
+        path = Path(self._tmp.name) / name
+        path.write_bytes(data)
+        return str(path)
+
+    def test_mspm0_rejects_empty_bin(self):
+        page = self._make_page()
+        page.firmware_path.setText(self._touch("empty.bin", b""))
+        page.port_edit.setText("COM9")
+        page._confirm_callback = lambda *_a: True
+        page._start_flash()
+        self.assertIn("空文件", page.reason_label.text())
+        self.assertEqual(FlashState.IDLE, page.state.state)
+        self.assertEqual(0, len(self.store.list(vehicle="vtest")), "空文件不得产生版本记录")
+
+    def test_mspm0_rejects_hex_file(self):
+        page = self._make_page()
+        page.firmware_path.setText(self._touch("fw.hex", b":020000040800F2\n:00000001FF\n"))
+        page.port_edit.setText("COM9")
+        page._confirm_callback = lambda *_a: True
+        page._start_flash()
+        self.assertIn(".bin", page.reason_label.text())
+        self.assertEqual(FlashState.IDLE, page.state.state)
+        self.assertEqual(0, len(self.store.list(vehicle="vtest")), "HEX 文本不得产生版本记录")
+
+    def test_mspm0_confirmation_declined_aborts_without_pending_record(self):
+        page = self._make_page()
+        page.firmware_path.setText(self._touch("ok.bin", b"\x00" * 256))
+        page.port_edit.setText("COM9")
+        page._confirm_callback = lambda *_a: False
+        page._start_flash()
+        self.assertIn("未确认", page.reason_label.text())
+        self.assertEqual(FlashState.IDLE, page.state.state)
+        self.assertEqual(0, len(self.store.list(vehicle="vtest")), "确认被拒不得留下 pending 记录")
+
+    def test_mspm0_confirmation_receives_target_facts(self):
+        page = self._make_page()
+        seen = {}
+        page.firmware_path.setText(self._touch("ok.bin", b"\x00" * 256))
+        page.port_edit.setText("COM9")
+
+        def confirm(vehicle, port, digest):
+            seen.update(vehicle=vehicle, port=port, digest=digest)
+            return False
+
+        page._confirm_callback = confirm
+        page._start_flash()
+        self.assertEqual("TI MSPM0 双电机智能车", seen["vehicle"])
+        self.assertEqual("COM9", seen["port"])
+        self.assertEqual(12, len(seen["digest"]), "确认必须带固件摘要")
+
+
+class FirmwareLifecycleTests(unittest.TestCase):
+    """P1-2：页面销毁收尾与 QProcess 启动失败处理。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        import tempfile
+
+        from core.firmware_store import FirmwareStore
+
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.store = FirmwareStore(base / "lib.db", base / "library")
+        self.addCleanup(self._tmp.cleanup)
+
+    def _make_page(self):
+        return FirmwareFlashPage(
+            {
+                "vehicle": {"id": "vtest", "display_name": "STM32 巡线车"},
+            },
+            transport=None,
+            flash_backend="C:/t/stm32flash.exe",
+            firmware_store=self.store,
+        )
+
+    def test_dispose_cancels_running_worker_and_lands_cancelled_record(self):
+        from core.firmware_store import RESULT_CANCELLED
+
+        page = self._make_page()
+        page.state = FlashJobState(FlashState.FLASHING, "正在烧录…")
+
+        class FakeWorker:
+            def __init__(self):
+                self.cancelled = False
+                self._running = True
+
+            def cancel(self):
+                self.cancelled = True
+                self._running = False
+
+            def wait(self, _ms):
+                return True
+
+            def isRunning(self):
+                return self._running
+
+            def setParent(self, _p):
+                pass
+
+        worker = FakeWorker()
+        page.worker = worker
+        version_id = self._seed_pending()
+        page._active_version_id = version_id
+        page.dispose()
+        self.assertTrue(worker.cancelled, "dispose 必须请求取消运行中的 worker")
+        row = self.store.get(version_id)
+        self.assertEqual(RESULT_CANCELLED, row["result"])
+        self.assertIsNone(page._active_version_id)
+
+    def _seed_pending(self):
+        path = Path(self._tmp.name) / "fw.bin"
+        path.write_bytes(b"\x01" * 64)
+        return self.store.record("vtest", "STM32F1", str(path), "seed")
+
+    def test_process_failed_to_start_lands_failed_record(self):
+        from core.firmware_store import RESULT_FAILED
+
+        page = self._make_page()
+        page.state = FlashJobState(FlashState.FLASHING, "正在烧录…")
+        version_id = self._seed_pending()
+        page._active_version_id = version_id
+        page._on_process_error(QProcess.ProcessError.FailedToStart)
+        self.assertIn("无法启动", page.reason_label.text())
+        self.assertEqual(FlashState.IDLE, page.state.state)
+        row = self.store.get(version_id)
+        self.assertEqual(RESULT_FAILED, row["result"])
+        self.assertIsNone(page._active_version_id)
 
 
 if __name__ == "__main__":

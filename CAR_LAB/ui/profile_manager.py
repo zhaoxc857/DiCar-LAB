@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import yaml
 from PySide6.QtCore import QTimer
@@ -16,6 +17,15 @@ class ProfileManager(QWidget):
     def _read_all(self):
         for p in self.params:self.transport.get_param(p.get("key",""))
     def _refresh(self):self.combo.clear();self.combo.addItems([p.stem for p in sorted(self.dir.glob("*.yaml"))])
+    def _sanitize_profile_name(self, raw):
+        """清洗方案名：剔除路径分隔符与 Windows 保留字符，杜绝路径逃逸。
+
+        名称只应是文件名（不含目录成分）；用户输入 '../x'、'C:\\x' 之类
+        若不处理会直接拼进 self.dir/name+'.yaml' 从而写到目录之外。
+        """
+        cleaned = re.sub(r'[\\/:*?"<>|]', "_", str(raw)).strip()
+        return cleaned or "profile"
+
     def _save(self):
         missing=[str(p.get("key","")) for p in self.params if str(p.get("key","")) and str(p.get("key","")) not in self.values]
         if missing:
@@ -23,7 +33,22 @@ class ProfileManager(QWidget):
                 f"有 {len(missing)}/{len(self.params)} 个参数本次会话尚未回读（未点过「读取全部」或 MCU 未确认）。\n"
                 f"直接保存会得到不完整的方案。仍要保存吗？")
             if answer!=QMessageBox.StandardButton.Yes:return
-        name=self.name.text().strip() or "profile";path=self.dir/(name+".yaml");obj={"vehicle":self.config.get("vehicle",{}),"parameters":self.values};path.write_text(yaml.safe_dump(obj,allow_unicode=True,sort_keys=False),encoding="utf-8");self._refresh();self.combo.setCurrentText(name)
+        raw_name=self.name.text().strip()
+        name=self._sanitize_profile_name(raw_name)
+        base=self.dir.resolve()
+        path=(self.dir/(name+".yaml")).resolve()
+        # 第二道防线：清洗后的路径仍须落在方案目录内（防御新逃逸向量）
+        if not path.is_relative_to(base):
+            QMessageBox.warning(self,"参数方案","方案名包含非法路径元素，已拒绝保存。")
+            return
+        if path.exists():
+            answer=QMessageBox.question(self,"参数方案",
+                f"同名方案「{name}」已存在，直接保存会覆盖原内容。仍要覆盖吗？")
+            if answer!=QMessageBox.StandardButton.Yes:return
+        obj={"vehicle":self.config.get("vehicle",{}),"parameters":self.values}
+        path.write_text(yaml.safe_dump(obj,allow_unicode=True,sort_keys=False),encoding="utf-8")
+        self.name.setText(name)
+        self._refresh();self.combo.setCurrentText(name)
     def _preview(self,name):
         p=self.dir/(name+".yaml");self.preview.setPlainText(p.read_text(encoding="utf-8") if p.exists() else "")
     def _load(self):

@@ -88,6 +88,36 @@ def check_firmware_size(family: str, size: int) -> str | None:
     return None
 
 
+# MSPM0 只接受原始二进制镜像：Intel HEX 是 ASCII 文本，被当作二进制写入
+# 会造成整片擦除后写入垃圾。STM32 走 stm32flash（自身解析 HEX），不在此限。
+MSPM0_BIN_ONLY_FAMILIES = ("MSPM0G3507",)
+
+
+def validate_firmware_file(family: str, path) -> str | None:
+    """Return a user-facing rejection message, or None when acceptable.
+
+    P0-1 预检（在任何串口/擦除动作之前）：
+    - 文件必须存在、非空；
+    - MSPM0 只接受 .bin（Intel HEX / 任意扩展名直接拒绝）；
+    - 尺寸不超过该系列主闪存上限（复用 check_firmware_size）。
+    """
+    p = Path(path)
+    if not p.is_file():
+        return "固件文件不存在，请重新选择"
+    size = p.stat().st_size
+    if size == 0:
+        return "固件为空文件，已拒绝（防止整片擦除后无程序可写）"
+    if family in MSPM0_BIN_ONLY_FAMILIES and p.suffix.lower() != ".bin":
+        return (
+            f"{family} 只接受原始 .bin 镜像（选择了 {p.suffix or '无扩展名'} 文件），"
+            "已拒绝——Intel HEX 是文本，不能当作二进制写入"
+        )
+    size_error = check_firmware_size(family, size)
+    if size_error:
+        return size_error
+    return None
+
+
 def split_output_segments(text: str) -> list:
     """Split console output on \\r/\\n into candidate segments."""
     return re.split(r"[\r\n]+", text)

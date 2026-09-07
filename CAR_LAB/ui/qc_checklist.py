@@ -134,6 +134,8 @@ class QcChecklistPage(QWidget):
         self.gyro_samples = []
         self.battery_min = None
         self.last_tel = None
+        # 每轮检查必须重置固件版本：不清除会把上一轮残留值直接判 pass（P2-3）
+        self.fw_version = ""
         for item in self._items:
             if item["kind"] == "auto":
                 item["state"] = "running" if item["key"] != "fw" else "pending"
@@ -159,6 +161,28 @@ class QcChecklistPage(QWidget):
         if isinstance(gyro, (int, float)) and now - self.started_at <= 4.0:
             self.gyro_samples.append(float(gyro))
 
+    def _comm_verdict(self):
+        """通信质量判定：平均频率 + 最大间隔 + 低频占比（P2-3）。
+
+        旧实现只算平均间隔的倒数——一半 40Hz、一半断流的混叠输入也能凑出
+        ≥20Hz。现在三项任一越界即判不通过：
+        - 平均 < 20Hz
+        - 窗口内最大帧间隔 > 500ms（等于丢了两帧以上的断流）
+        - 间隔 > 100ms 的低频样本占比 > 50%
+        """
+        gaps = list(self.tel_intervals)
+        if not gaps:
+            return "无遥测帧", False
+        rate = 1.0 / (sum(gaps) / len(gaps))
+        max_gap = max(gaps)
+        low_ratio = sum(1 for g in gaps if g > 0.10) / len(gaps)
+        ok = rate >= 20.0 and max_gap <= 0.50 and low_ratio <= 0.5
+        detail = (
+            f"平均 {rate:.1f} Hz · 最大间隔 {max_gap * 1000:.0f} ms · "
+            f"低频占比 {low_ratio * 100:.0f}%"
+        )
+        return detail, ok
+
     def _tick(self):
         if not self.running:
             # 人工勾选实时反映到结果里
@@ -168,9 +192,8 @@ class QcChecklistPage(QWidget):
             return
         elapsed = time.monotonic() - self.started_at
         if elapsed >= 5.0 and self._find("comm")["state"] == "running":
-            rate = 1.0 / (sum(self.tel_intervals) / len(self.tel_intervals)) if self.tel_intervals else 0.0
-            ok = rate >= 20.0
-            self._set("comm", "pass" if ok else "fail", f"实测 {rate:.1f} Hz")
+            detail, ok = self._comm_verdict()
+            self._set("comm", "pass" if ok else "fail", detail)
         if elapsed >= 5.0 and self._find("battery")["state"] == "running":
             if self.battery_min is None:
                 self._set("battery", "skip", "遥测中没有 battery 字段")

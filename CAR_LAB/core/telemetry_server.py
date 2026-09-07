@@ -9,6 +9,7 @@ the desktop app), and it binds only when the user starts it from the UI.
 from __future__ import annotations
 
 import json
+import queue
 import socket
 import threading
 from collections import deque
@@ -104,7 +105,11 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, b"not found", "text/plain")
 
     def _serve_events(self, state):
-        queue = state.register_client()
+        # 每个客户端一个有界队列：慢客户端在队列满时丢帧（实时性优先），
+        # 绝不阻塞 publish。deque 没有 get(timeout)/put_nowait，这里必须
+        # 使用 queue.Queue —— 旧实现对 deque 调用不存在方法导致每个连接
+        # 都走异常路径，浏览器收不到任何实时数据。
+        client_queue = state.register_client()
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -116,8 +121,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
             while state.running:
                 try:
-                    item = queue.get(timeout=5.0)
-                except Exception:
+                    item = client_queue.get(timeout=5.0)
+                except queue.Empty:
                     item = None  # 心跳
                 if item is not None:
                     payload = json.dumps(item, ensure_ascii=False).encode("utf-8")
@@ -128,7 +133,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ConnectionError, BrokenPipeError, OSError):
             pass
         finally:
-            state.remove_client(queue)
+            state.remove_client(client_queue)
 
 
 class TelemetryServerState:
@@ -146,17 +151,17 @@ class TelemetryServerState:
         with self._lock:
             self._history.append(snapshot)
             clients = list(self._clients)
-        for queue in clients:
+        for client_queue in clients:
             try:
-                queue.put_nowait(snapshot)
-            except Exception:
-                pass  # 队列满则丢弃，实时性优先
+                client_queue.put_nowait(snapshot)
+            except queue.Full:
+                pass  # 慢客户端队列满则丢帧，实时性优先
 
     def register_client(self):
-        queue = deque(maxlen=_CLIENT_QUEUE_MAX)
+        client_queue = queue.Queue(maxsize=_CLIENT_QUEUE_MAX)
         with self._lock:
-            self._clients.append(queue)
-        return queue
+            self._clients.append(client_queue)
+        return client_queue
 
     def remove_client(self, queue):
         with self._lock:

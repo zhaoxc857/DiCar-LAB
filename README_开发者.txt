@@ -20,7 +20,7 @@ DiCAR LAB · 开发者速查卡
 
 Windows 打包桌面版：
   双击 build_portable_windows.bat
-  生成 release\DiCAR-LAB-v1.7.0-Windows-x64.zip 与 SHA256SUMS.txt
+  生成 release\DiCAR-LAB-v1.14.0-Windows-x64.zip 与 SHA256SUMS-v1.14.0.txt
 
 发布给普通用户时只需：
   发布 ZIP 与 SHA256SUMS.txt；用户解压后运行 DiCAR LAB.exe。
@@ -28,4 +28,9 @@ Windows 打包桌面版：
 新增车型 / 提交贡献：
   见 CONTRIBUTING.md（vehicles\<name>\config.yaml，加一个文件夹即一个车型）。
 
-下一阶段：为固件烧录工作区接入按芯片/探针配置的可替换后端，在启用连续烧录前完成目标校验、写后验证、取消与失败恢复测试。当前版本不会执行烧录命令。
+固件烧录现状（v1.14.0）：
+  工具页「固件烧录」已支持 STM32F1/F4 经内置 stm32flash 的真实无线烧录；
+  TI MSPM0G3507 走内置 TI ROM BSL 驱动，但尚未实车验证——烧录前会弹
+  出目标确认（车型/芯片/端口/固件摘要），且只接受非空 .bin。
+  连续烧录、按芯片/探针可替换后端仍在规划中，开放前需补齐目标校验、
+  写后验证、取消与失败恢复的完整测试。

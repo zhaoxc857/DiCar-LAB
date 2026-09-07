@@ -369,6 +369,20 @@ def flash_image(transport, image: bytes, base_address: int = MSPM0G_FLASH_BASE,
     """
     driver = Mspm0RomBsl(transport, should_continue=should_continue)
 
+    # P0-1 防线：任何串口动作（尤其是整片擦除）之前拒绝显然错误的镜像。
+    # 空文件会通过「program 零次执行 → verify length 0 → start_application」，
+    # 后果是整片擦除后没有任何可执行程序。
+    if not image:
+        raise BslError("image_empty", "固件为空，已拒绝（防止整片擦除后无程序可写）")
+    if base_address + len(image) > MSPM0G_FLASH_END:
+        raise BslError(
+            "image_out_of_range",
+            f"镜像 {len(image)} 字节超出主闪存末端 "
+            f"0x{MSPM0G_FLASH_END:08X}，已拒绝",
+        )
+    if base_address % PROGRAM_ALIGNMENT:
+        raise BslError("image_unaligned", "镜像基址未按 8 字节对齐")
+
     def say(message: str):
         if log is not None:
             log(message)

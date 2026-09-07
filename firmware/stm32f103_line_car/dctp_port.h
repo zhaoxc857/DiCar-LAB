@@ -9,6 +9,16 @@
  * protocol/behaviour changes so the PC firmware library can tag builds. */
 #define DCTP_PORT_VERSION "1.1.0"
 
+/* 通信 watchdog：tuning 使能后，若上位机静默超过该时长（没有任何
+ * GET/SET/CMD 报文续租），自动关闭 tuning.enabled 归零输出门控。
+ * 这是 MCU 侧独立安全层——上位机崩溃/拔线/关闭窗口都不应让车辆继续
+ * 按最后一次控制指令运行。单位：毫秒。
+ *
+ * 注意：enabled=false 后是否物理停车由集成方主循环决定——主循环必须
+ * 在 enabled 为 false 时停止按 tuning.base_pwm 驱动电机；本适配层只
+ * 负责把控制门控复位，不把上位机收尾当作唯一安全层。 */
+#define DCTP_COMMAND_TIMEOUT_MS 2000u
+
 typedef struct {
     bool enabled;
     float base_pwm;

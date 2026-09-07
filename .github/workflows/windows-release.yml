@@ -8,18 +8,22 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# 默认只读（审计整改）：普通 PR/构建不需要写仓库。只有发布 job
+# （release，仅标签触发）在 job 级单独提升为 contents: write。
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows-portable:
+  build:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
           cache: pip
@@ -41,18 +45,32 @@ jobs:
         run: .\build_onefile_windows.ps1
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: DiCAR-LAB-Windows-portable
+          name: DiCAR-LAB-Windows
           path: |
             release/*.zip
             release/*.exe
             release/SHA256SUMS-*.txt
           if-no-files-found: error
 
+  # 发布专用 job：仅在推送 v* 标签时运行，且只在它身上放开写权限，
+  # PR 构建与日常 push 全程只读，缩小被篡改后可写仓库的攻击面。
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: DiCAR-LAB-Windows
+          path: release/
+
       - name: Publish GitHub Release assets
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
           files: |
             release/*.zip

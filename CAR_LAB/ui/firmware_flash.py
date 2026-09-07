@@ -43,6 +43,7 @@ from core.flash_backend import (
     check_firmware_size,
     classify_output_segment,
     split_output_segments,
+    validate_firmware_file,
 )
 from core.flash_job import FlashJobState, FlashState
 from core.firmware_store import (
@@ -586,14 +587,46 @@ class FirmwareFlashPage(QWidget):
         return str(self.mode_combo.currentData() or DEFAULT_SERIAL_MODE)
 
     def _choose_firmware(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择固件",
-            "",
-            "Firmware (*.hex *.bin);;All files (*)",
-        )
+        family = self.family_combo.currentText()
+        if family == MSPM0_FAMILY:
+            # MSPM0 只收原始 .bin：Intel HEX 是文本，会被当成二进制写入
+            file_filter = "MSPM0 固件 (*.bin)"
+        else:
+            file_filter = "Firmware (*.hex *.bin);;All files (*)"
+        path, _ = QFileDialog.getOpenFileName(self, "选择固件", "", file_filter)
         if path:
             self.firmware_path.setText(path)
+
+    def _confirm_mspm0(self, port, firmware):
+        """MSPM0 未实车验证：烧录前强制二次确认目标信息。
+
+        显示车型/芯片/端口/固件 SHA-256 前 12 位并要求显式确认，等价于
+        审计建议「默认关闭」的落地折中：不硬编码 disable（会挡掉所有合法
+        尝试且被既有测试固化），而是把确认做成无法绕过的关卡。
+        测试通过注入 self._confirm_callback(vehicle, port, digest) 替换。
+        """
+        import hashlib
+
+        digest = hashlib.sha256(Path(firmware).read_bytes()).hexdigest()[:12]
+        vehicle_name = str(
+            self.config.get("vehicle", {}).get("display_name", "当前车型")
+        )
+        confirm = getattr(self, "_confirm_callback", None)
+        if confirm is not None:
+            return bool(confirm(vehicle_name, port, digest))
+        answer = QMessageBox.question(
+            self,
+            "MSPM0 烧录确认",
+            f"即将对以下目标烧录固件：\n\n"
+            f"车型：{vehicle_name}\n"
+            f"芯片：{MSPM0_FAMILY}（未实车验证）\n"
+            f"串口：{port}\n"
+            f"固件 SHA-256 前 12 位：{digest}\n\n"
+            f"请再次确认：车辆已进入 BSL（BSL 键 PA18 拉低并复位）、"
+            f"蓝牙已配为 9600-8N1、该 .bin 确属目标车正确固件。\n\n"
+            f"继续？",
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def _set_reason(self, message, good=False):
         self.reason_label.setText(message)
@@ -624,13 +657,23 @@ class FirmwareFlashPage(QWidget):
             self._reject("未填写串口端口")
             return
         firmware = self.firmware_path.text().strip()
-        if not firmware or not Path(firmware).is_file():
-            self._reject("固件文件不存在，请重新选择")
-            return
         family = self.family_combo.currentText()
-        size_error = check_firmware_size(family, Path(firmware).stat().st_size)
-        if size_error:
-            self._reject(size_error)
+        if family == MSPM0_FAMILY:
+            # P0-1：MSPM0 走完整预检（存在 + 非空 + .bin + 尺寸上限）
+            file_error = validate_firmware_file(family, firmware)
+            if file_error:
+                self._reject(file_error)
+                return
+        else:
+            if not firmware or not Path(firmware).is_file():
+                self._reject("固件文件不存在，请重新选择")
+                return
+            size_error = check_firmware_size(family, Path(firmware).stat().st_size)
+            if size_error:
+                self._reject(size_error)
+                return
+        if family == MSPM0_FAMILY and not self._confirm_mspm0(port, firmware):
+            self._reject("已取消：未确认烧录目标（MSPM0 未实车验证）")
             return
         self.state = self.state.transition(FlashState.VALIDATING, "校验烧录条件…")
         self._set_reason("校验烧录条件…")
@@ -655,6 +698,9 @@ class FirmwareFlashPage(QWidget):
         self.process.readyReadStandardOutput.connect(self._on_output)
         self.process.readyReadStandardError.connect(self._on_error_output)
         self.process.finished.connect(self._on_finished)
+        # P1-2：FailedToStart 时 Qt 不保证发 finished——不接 errorOccurred
+        # 会让任务永远卡在 FLASHING、版本记录停 pending。
+        self.process.errorOccurred.connect(self._on_process_error)
         self.process.start(command[0], command[1:])
 
     def _start_mspm0_worker(self, port, firmware):
@@ -783,6 +829,62 @@ class FirmwareFlashPage(QWidget):
             self._finish_version_record(RESULT_FAILED)
         self.state = self.state.transition(FlashState.IDLE)
         self._refresh_action_buttons()
+
+    def _on_process_error(self, error):
+        # P1-2：QProcess 启动失败/崩溃必须在无 finished 时也收尾（状态 + 版本记录）。
+        if error == QProcess.ProcessError.FailedToStart:
+            message = "烧录器无法启动（stm32flash 缺失或不可执行），详见日志"
+            self.log.appendPlainText(
+                "=== 启动失败：FailedToStart（后端文件存在但无法运行）。 ==="
+            )
+        elif error == QProcess.ProcessError.Crashed:
+            message = "烧录器进程异常退出（Crashed）"
+            self.log.appendPlainText("=== 烧录器进程崩溃（Crashed）。 ===")
+        else:
+            return  # 其余错误走 finished 路径
+        try:
+            self.state = self.state.transition(FlashState.FAILED, message)
+        except ValueError:
+            # finished 已推进过状态：不重复收尾
+            return
+        self._set_reason(message)
+        self.stage_label.setText("烧录失败")
+        self._finish_version_record(RESULT_FAILED)
+        try:
+            self.state = self.state.transition(FlashState.IDLE)
+        except ValueError:
+            pass
+        self._refresh_action_buttons()
+
+    def dispose(self):
+        """页面销毁前的安全收尾（MainWindow 在切车型/关窗前调用）。
+
+        烧录任务运行中销毁页面会让 QThread/子进程脱离管理：线程在运行时
+        被析构会触发 "QThread destroyed while running"，版本记录停在
+        pending。这里先请求取消并有限等待，超时则让线程脱离页面生命期
+        自行结束，并把版本记录兜底写成终态。
+        """
+        if self.state.state != FlashState.FLASHING:
+            return
+        self._cancel_requested = True
+        if self.worker is not None:
+            worker = self.worker
+            worker.cancel()
+            worker.wait(2500)
+            if worker.isRunning():
+                # 串口阻塞读可能要到超时才退出；把线程从页面父对象解绑，
+                # 避免 deleteLater 时析构运行中的 QThread。
+                worker.setParent(None)
+        elif self.process is not None:
+            try:
+                self.process.kill()
+                self.process.waitForFinished(2500)
+            except Exception:  # noqa: BLE001 - 收尾尽力而为
+                pass
+        # 兜底终态：线程若仍在跑，其 finished 回调不会再有机会写入版本记录
+        if self._active_version_id is not None:
+            self._finish_version_record(RESULT_CANCELLED)
+            self._set_reason("已取消：页面销毁前安全停止")
 
     def _refresh_action_buttons(self):
         active = self.state.state in (

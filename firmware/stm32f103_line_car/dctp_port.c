@@ -20,9 +20,15 @@ typedef struct {
     dctp_telemetry_t telemetry;
     uint32_t core_tick;
     uint32_t detail_tick;
+    /* 通信 watchdog（P1-4）：最近一次收到可识别控制/查询报文的时间
+     * （dctp_port_poll 的 now_ms 时间轴）。上位机静默超过
+     * DCTP_COMMAND_TIMEOUT_MS 后 poll 会把 tuning.enabled 复位。 */
+    uint32_t last_control_ms;
 } dctp_context_t;
 
 static dctp_context_t context;
+/* process_line 续租需要知道当前 poll 周期的时间；dctp_port_poll 开头赋值。 */
+static uint32_t current_now_ms;
 static uint8_t rx_ring[RX_RING_SIZE];
 static volatile uint8_t rx_head;
 static volatile uint8_t rx_tail;
@@ -237,6 +243,13 @@ static void process_line(const char *line)
     }
     has_sequence = json_u32(line, "\"seq\"", &sequence);
 
+    /* 通信 watchdog 续租：任何可识别的 GET/SET/CMD 报文都表明上位机在
+     * 场（GET 也是天然的链路心跳）。不可识别/畸形行不续租。 */
+    if ((strcmp(type, "GET") == 0) || (strcmp(type, "SET") == 0) ||
+        (strcmp(type, "CMD") == 0)) {
+        context.last_control_ms = current_now_ms;
+    }
+
     if (strcmp(type, "GET") == 0) {
         ok = get_parameter(key, &value);
         send_ack(key, value, sequence, has_sequence, ok);
@@ -344,9 +357,21 @@ void dctp_port_poll(uint32_t now_ms)
 {
     uint8_t count = 0u;
 
+    current_now_ms = now_ms;
+
+    /* 先排空 RX（报文会续租 last_control_ms），再判 watchdog——本周期
+     * 刚到达的新控制不会被误判为超时。 */
     while ((rx_tail != rx_head) && (count < RX_DRAIN_MAX)) {
         feed_rx_byte(rx_ring[rx_tail++]);
         ++count;
+    }
+
+    /* 通信 watchdog（P1-4）：tuning 使能后上位机静默超时 → 复位使能。
+     * MCU 侧独立安全层：不依赖 GUI 收尾，上位机崩溃/拔线自动停车门控。 */
+    if (context.tuning.enabled &&
+        ((uint32_t)(now_ms - context.last_control_ms) >=
+         DCTP_COMMAND_TIMEOUT_MS)) {
+        context.tuning.enabled = false;
     }
 
     tx_service();
@@ -392,7 +417,7 @@ void dctp_port_send_note(const char *text)
                            "{\"type\":\"NOTE\",\"data\":\"");
     while ((text[in] != '\0') &&
            ((out + 6u) < ((size_t)sizeof line - 3u))) {
-        const char c = text[in];
+        const unsigned char c = (unsigned char)text[in];
 
         if ((c == '"') || (c == '\\')) {
             line[out++] = ' ';

@@ -52,6 +52,64 @@ class TelemetryServerTests(unittest.TestCase):
         urls = TelemetryServer.local_urls(12345)
         self.assertTrue(all(url.endswith(":12345/") for url in urls))
 
+    def test_events_stream_delivers_published_data(self):
+        """真实 HTTP /events 连接必须在 publish 后收到 data 帧。
+
+        这是 P1-1 的回归防线：旧实现对 deque 调用不存在的 get(timeout)/
+        put_nowait，浏览器客户端永远收不到增量遥测。
+        """
+        import threading
+        import time
+
+        self.server.start()
+        received = []
+
+        def _read_stream():
+            with urllib.request.urlopen(
+                "http://127.0.0.1:18899/events", timeout=8
+            ) as resp:
+                for raw in resp:
+                    if raw.startswith(b"data: "):
+                        received.append(json.loads(raw[6:].decode("utf-8")))
+                        if len(received) >= 1:
+                            break
+
+        reader = threading.Thread(target=_read_stream, daemon=True)
+        reader.start()
+        # 等服务线程已进入 SSE 阻塞读循环（register_client 生效）
+        deadline = time.monotonic() + 5.0
+        while self.server.state.client_count < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertGreaterEqual(self.server.state.client_count, 1)
+        self.server.state.publish({"battery": 12.3, "speed": 2.1, "tag": "x"})
+        reader.join(timeout=8)
+        self.assertFalse(reader.is_alive(), "publish 后 SSE 流应立即返回 data 帧")
+        self.assertEqual(1, len(received))
+        self.assertEqual({"battery": 12.3, "speed": 2.1}, received[0]["data"])
+
+    def test_slow_client_drops_frames_without_blocking_publish(self):
+        """满队列客户端丢帧不阻塞 publish（实时性优先）。"""
+        import queue as _queue
+
+        self.server.start()
+        client = self.server.state.register_client()
+        self.addCleanup(lambda: self.server.state.remove_client(client))
+        # 填满有界队列
+        for _ in range(client.maxsize):
+            client.put_nowait({"t": 0.0, "data": {}})
+        # publish 必须正常返回（不被慢客户端拖住）
+        self.server.state.publish({"battery": 11.8})
+        self.assertEqual(1, len(self.server.state.history_snapshot()))
+        # 队列保持有界
+        self.assertEqual(client.maxsize, client.qsize())
+
+    def test_disconnect_removes_client(self):
+        self.server.start()
+        q = self.server.state.register_client()
+        self.assertEqual(1, self.server.state.client_count)
+        self.server.state.remove_client(q)
+        self.assertEqual(0, self.server.state.client_count)
+
 
 if __name__ == "__main__":
     unittest.main()

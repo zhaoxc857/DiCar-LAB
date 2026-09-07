@@ -1,5 +1,5 @@
 from __future__ import annotations
-import csv, json, time
+import csv, json, logging, time
 from pathlib import Path
 import pyqtgraph as pg
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QTableWidget,QTableWidgetItem,QPushButton,QPlainTextEdit,QFileDialog,QMessageBox,QAbstractItemView
@@ -41,4 +41,8 @@ class ExperimentHistoryPage(QWidget):
             w=csv.DictWriter(f,fieldnames=keys);w.writeheader();w.writerows(s)
     def _delete(self):
         if not self.current_id:return
+        answer=QMessageBox.question(self,"实验档案",
+            "确定删除当前实验记录吗？此操作不可恢复（记录及其关联数据将一并移除）。")
+        if answer!=QMessageBox.StandardButton.Yes:return
+        logging.getLogger(__name__).info("删除实验记录 id=%s", self.current_id)
         self.store.delete(self.current_id);self.current_id=None;self.plot.clear();self.detail.clear();self._refresh()

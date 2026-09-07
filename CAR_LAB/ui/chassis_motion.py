@@ -11,10 +11,11 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox, QLabel,
-    QPushButton, QDoubleSpinBox, QComboBox,
+    QPushButton, QDoubleSpinBox, QComboBox, QMessageBox,
 )
 
 import ui.theme as theme
+from ui.safety import HardwareOperationGuard
 
 
 class ChassisMotionPage(QWidget):
@@ -22,6 +23,8 @@ class ChassisMotionPage(QWidget):
         super().__init__()
         self.bus = bus
         self.transport = transport
+        self.guard = HardwareOperationGuard(self.transport.kind)
+        self._motion_targets = {}  # command_key -> 最近发送的非零目标
         self.motion = config.get("chassis_motion", {}) or {}
         self.axes = list(self.motion.get("axes", []) or [])
         self.t0 = time.monotonic()
@@ -104,7 +107,7 @@ class ChassisMotionPage(QWidget):
         left.addStretch(1)
         stop = QPushButton("底盘急停")
         stop.setObjectName("danger")
-        stop.clicked.connect(lambda: self.transport.command("emergency_stop", True))
+        stop.clicked.connect(self._estop)
         left.addWidget(stop)
 
         body.addLayout(left, 0)
@@ -116,10 +119,57 @@ class ChassisMotionPage(QWidget):
         self.timer.timeout.connect(self._draw)
         self.timer.start(50)
 
+    def _confirm_motion(self) -> bool:
+        """实车首次发送目标前必须确认车辆已架空；确认后本页免重复询问，
+        直到急停 / 页面销毁解除。"""
+        self.guard.sync_kind(self.transport.kind)
+        if self.guard.is_sim or self.guard.armed:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "底盘运动",
+            "发送目标会驱动底盘运动。请确认车辆已架空（轮子离地、"
+            "周围有足够安全距离）。\n\n"
+            "确认继续？可用「底盘急停」或顶栏「急停」立即停止。",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+        self.guard.arm()
+        return True
+
+    def _estop(self):
+        self.transport.command("emergency_stop", True)
+        self._motion_targets.clear()
+        self.guard.disarm()
+        self.guard.set_busy(False)
+
     def _send_target(self, axis, value):
         key = str(axis.get("command_key", "")).strip()
-        if key:
-            self.transport.command(key, value)
+        if not key:
+            return
+        if not self._confirm_motion():
+            return
+        self.transport.command(key, value)
+        if value != 0:
+            self._motion_targets[key] = float(value)
+        else:
+            self._motion_targets.pop(key, None)
+        self.guard.set_busy(
+            bool(self._motion_targets),
+            "底盘运动目标发送中" if self._motion_targets else "",
+        )
+
+    # -- P0-2 安全收口（MainWindow 切车型 / 关窗 / 断开前调用）----------
+
+    def is_busy(self) -> bool:
+        return bool(self._motion_targets)
+
+    def dispose(self):
+        if self.is_busy():
+            self.transport.command("emergency_stop", True)
+        self._motion_targets.clear()
+        self.guard.disarm()
+        self.guard.set_busy(False)
 
     def _tel(self, d):
         if not self.axes:

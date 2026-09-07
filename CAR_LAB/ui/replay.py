@@ -22,6 +22,7 @@ class ReplayPage(QWidget):
         self.player = ReplayPlayer(bus, self)
         self._samples = []
         self._path = ""
+        self._paused = False
 
         root = QVBoxLayout(self)
         root.setSpacing(10)
@@ -127,17 +128,25 @@ class ReplayPage(QWidget):
     def _toggle_play(self):
         if self.player.playing:
             self.player.pause()
+            self._paused = True
             self.play_btn.setText("继续")
             return
         if not self.player.samples and not self._load_selected():
             return
         if self.player.cursor >= len(self.player.samples):
             self.player.load(self._samples)
-        self.player.play(self.speed_combo.currentData())
+            self._paused = False
+        if self._paused:
+            # 暂停恢复必须走 resume（累计时钟续播），不能再 play() 从零起表
+            self.player.resume(self.speed_combo.currentData())
+            self._paused = False
+        else:
+            self.player.play(self.speed_combo.currentData())
         self.play_btn.setText("暂停")
 
     def _stop(self):
         self.player.stop()
+        self._paused = False
         self.play_btn.setText("播放")
         self.progress.setValue(0)
         self.status.setText("回放已停止。")
@@ -148,6 +157,7 @@ class ReplayPage(QWidget):
             self.progress.setValue(int(elapsed * 1000))
 
     def _on_finished(self):
+        self._paused = False
         self.play_btn.setText("播放")
         self.progress.setValue(1000)
         self.status.setText(f"回放结束：{Path(self._path).name}")

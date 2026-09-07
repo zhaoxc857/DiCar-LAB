@@ -36,6 +36,29 @@ class QcReportTests(unittest.TestCase):
         html = build_qc_report_html("v", items)
         self.assertIn("结论：未通过", html)
 
+    def test_html_fields_are_escaped(self):
+        """P2-3 回归防线：车型/固件/检查员/检查项/说明来自用户输入，必须转义。"""
+        items = [
+            {
+                "name": "<script>alert(1)</script>",
+                "kind": "auto",
+                "state": "pass",
+                "detail": '<img src=x onerror="alert(2)">',
+            }
+        ]
+        html = build_qc_report_html(
+            "<b>恶意车</b>",
+            items,
+            fw_version='"><svg/onload=alert(3)>',
+            operator="<i>黑客</i>",
+        )
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("<img ", html)
+        self.assertNotIn("<svg", html)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertIn("&lt;img src=x", html)
+        self.assertIn("&lt;b&gt;", html)
+
 
 if __name__ == "__main__":
     unittest.main()

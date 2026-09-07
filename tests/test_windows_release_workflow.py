@@ -15,12 +15,60 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
         source = WORKFLOW.read_text(encoding="utf-8")
         workflow = yaml.load(source, Loader=yaml.BaseLoader)
 
-        self.assertEqual(workflow["permissions"]["contents"], "write")
+        # 顶层只读（审计整改）：写权限只允许出现在标签发布 job 上
+        self.assertEqual(workflow["permissions"]["contents"], "read")
+        jobs = workflow["jobs"]
+        self.assertIn("build", jobs)
+        self.assertIn("release", jobs)
+        self.assertEqual(jobs["build"]["permissions"]["contents"], "read")
+        self.assertEqual(jobs["release"]["permissions"]["contents"], "write")
+        self.assertEqual(
+            "startsWith(github.ref, 'refs/tags/v')",
+            jobs["release"].get("if"),
+            "发布 job 必须只在 v 标签推送时触发",
+        )
+        self.assertEqual("build", jobs["release"].get("needs"))
+
+        build_steps = " ".join(
+            str(step) for step in jobs["build"]["steps"]
+        )
         self.assertIn("python -m unittest discover -s tests -v", source)
         self.assertIn("build_portable_windows.ps1", source)
         self.assertIn("build_onefile_windows.ps1", source)
-        self.assertIn("actions/upload-artifact@v4", source)
-        self.assertIn("softprops/action-gh-release@v2", source)
+        # 第三方 action 全部固定到完整 commit SHA（供应链收紧），不得用可移动 tag
+        self.assertIn(
+            "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+            source,
+        )
+        self.assertIn(
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            source,
+        )
+        self.assertIn(
+            "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
+            source,
+        )
+        self.assertIn(
+            "softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65",
+            source,
+        )
+        # 不残留任何可移动 major tag 引用
+        self.assertNotIn("action-gh-release@v2", source)
+        self.assertNotIn("actions/checkout@v4", source)
+        self.assertNotIn("actions/setup-python@v5", source)
+        self.assertNotIn("actions/upload-artifact@v4", source)
+        self.assertNotIn("actions/download-artifact@v4", source)
+
+    def test_upload_and_release_steps_are_in_separate_jobs(self):
+        source = WORKFLOW.read_text(encoding="utf-8")
+        workflow = yaml.load(source, Loader=yaml.BaseLoader)
+        upload_job = workflow["jobs"]["build"]["steps"]
+        release_job = workflow["jobs"]["release"]["steps"]
+        upload_text = " ".join(str(s) for s in upload_job)
+        release_text = " ".join(str(s) for s in release_job)
+        self.assertIn("actions/upload-artifact@", upload_text)
+        self.assertIn("softprops/action-gh-release@", release_text)
+        self.assertNotIn("softprops", upload_text)
 
 
 if __name__ == "__main__":
