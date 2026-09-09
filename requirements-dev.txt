@@ -1,0 +1,3 @@
+# 开发/CI 工具链（运行依赖见 CAR_LAB/requirements.txt）
+ruff>=0.16.6
+coverage>=7.16.0

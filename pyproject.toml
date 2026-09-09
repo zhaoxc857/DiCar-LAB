@@ -1,0 +1,28 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+src = ["CAR_LAB", "tests"]
+extend-exclude = [
+    ".venv",
+    "CAR_LAB/.venv",
+    "tools",
+    "release",
+    "build",
+    ".rivet",
+    ".claude_tasks",
+    ".planning",
+    "docs",
+]
+
+[tool.ruff.lint]
+# 第一阶段只开语法错误、未使用导入/变量与 bugbear；风格类规则后续迭代再放开
+select = ["E9", "F63", "F7", "F82", "F401", "F841", "B"]
+ignore = [
+    "E701",  # 分号/冒号连写，UI 层大量存在，后续迭代放开
+    "E702",
+    "B905",  # zip(strict=) 会改变现有数据对齐语义，需逐处评估，后续迭代处理
+]
+
+[tool.coverage.run]
+source = ["CAR_LAB/core"]
+omit = ["tests/*", "*/tests/*"]

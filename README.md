@@ -1,91 +1,169 @@
-# DiCar Tune
+# DiCAR LAB
 
-面向电子设计大赛与智能车竞赛的无线调参、遥测和参数固化工作台。
+> A unified desktop tuning workbench for smart cars (differential / Ackermann / four-wheel …).
+> Real-time telemetry oscilloscope, online PID tuning, reliable parameter sync, track & corner analysis — with a built-in simulator so you can try everything without hardware.
 
-DiCar Tune 通过 DCTP v1 协议连接车辆，在桌面端集中完成参数读取、RAM 调参、Flash 固化、编码器标定、最多 8 路实时波形和链路诊断。当前版本为 **0.1.2**，优先支持 Windows 桌面 App，并提供可直接体验的内置模拟器。
+**CAR LAB** 是一个通用智能车调车上位机（PySide6 桌面程序）。它把「实时示波器 + 在线 PID 调参 + 可靠参数同步 + 赛道/弯道分析」整合在一个界面里，通过统一的 JSON 串行协议与 MCU 通信，支持串口 / 蓝牙串口 / BLE / TCP，并**内置仿真车**——不接硬件也能完整体验全部功能。
 
-> 无线串口模块只负责透明传输。连接真实车辆时，车端 MCU 必须运行兼容的 DCTP 固件；仓库自带 C99 车端参考库（[firmware/dctp-device](firmware/dctp-device/README.md)），可直接移植到常见竞赛 MCU。
+![license](https://img.shields.io/badge/license-MIT-blue) ![python](https://img.shields.io/badge/python-3.10%2B-green) ![gui](https://img.shields.io/badge/GUI-PySide6-orange)
 
-## 下载 Windows 0.1.2
+---
 
-| 版本 | 适用场景 | 下载 |
-| --- | --- | --- |
-| 安装版 | 日常使用，创建标准 Windows 安装 | [DiCar Tune 0.1.2 Setup](release/DiCar-Tune-0.1.2-Windows-x64-Setup.exe) |
-| 便携版 | 免安装测试，直接运行可执行文件 | [DiCar Tune 0.1.2 Portable](release/DiCar-Tune-0.1.2-Windows-x64-Portable.exe) |
+## 下载桌面版
 
-两个版本都包含内置模拟器，不需要额外启动后台服务。发布文件尚未进行商业代码签名，Windows 首次运行时可能显示安全提示。
+Windows 10/11 x64 用户可直接从 [GitHub Releases](https://github.com/zhaoxc857/DiCar-LAB/releases) 下载。桌面版已经包含 Python 与运行依赖，无需安装 Python、PySide6 或开发工具。两种形态任选其一：
 
-## 5 分钟体验
+- **单文件版**（推荐）：下载 `DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe`，它是一个独立的 exe，放到任意位置双击即用，无需解压。启动时程序会先自解压，首次窗口弹出约需 2~3 秒，属正常现象。
+- **便携文件夹版**：下载 `DiCAR-LAB-v1.15.0-Windows-x64.zip`，完整解压（不要直接在压缩包内运行）后双击其中的 `DiCAR LAB.exe`。
 
-1. 下载并启动安装版或便携版。
-2. 在顶部连接栏保持“模拟器体验”。
-3. 点击“连接模拟器”，等待状态变为“已连接”。
-4. 从首页打开“实时调参与波形”。
-5. 修改一个参数并点击“写入 RAM”，观察待固化状态。
-6. 打开波形通道，体验暂停、时间窗口、游标和标记。
-7. 点击“审阅并固化”，确认 RAM 与 Flash 的差异后完成模拟固化。
+第一次使用先在顶部把「连接方式」选为「仿真」，再点「连接」。确认界面与示波器正常后，再连接真实车辆。
 
-## 已实现功能
+打包版的用户数据（参数方案、实验历史、波形导出、自定义环、日志）统一保存在 `%LOCALAPPDATA%\DiCAR LAB\`，升级或更换程序位置不会丢失；启动检查中会显示该目录路径。
 
-- 菜单式工作区与独立实时调参页面。
-- 可切换的“通用 Manifest”与 DiCar 差速车任务工作区，支持受限 YAML 车型导入。
-- 速度环按目标/实际/误差/输出组织参数与遥测，推荐通道只预选、确认后才订阅。
-- 由设备 Manifest 驱动的数值、布尔和枚举参数控件。
-- RAM、Flash、Revision 和断线未知状态分别展示。
-- 编码器左右 PPR、正交倍频、只读 CPR、方向、轮径、传动比和测速过滤参数。
-- 最多 8 路混合类型遥测波形，支持暂停、游标、窗口、标记和数据表。
-- nanoUART-wl、HC-05 Bluetooth SPP 和通用 COM 配置。
-- 自动波特率探测、串口类型显示、链路带宽保护和连接诊断。
-- Owner、Tuner、Observer 本地演示权限与单车控制权提示。
-- 参数方案：保存整组 RAM 参数、按稳定 ID 审阅差异后应用、导出 JSON，固化成功自动生成带 Generation 的固化记录。
-- AI 自动调参（DeepSeek API，用户自备 Key）：阶跃实验 → 本地指标提取 → AI 决策 → 范围与步长限幅写入 RAM，本地看门狗失稳即回滚最佳参数，永不自动固化。
-- 内置 DCTP 模拟器、协议重试、CRC、会话和参数版本冲突处理。
-- 车端 DCTP v1 参考库（纯 C99、零动态分配），由 Rust 权威实现和黄金向量逐字节交叉验证。
-
-## 车型配置
-
-顶部“车型配置”决定 App 如何把 Manifest 组织为控制环、参数任务和波形预设。它不会增加设备命令，也不会覆盖设备给出的类型、范围、可写性、RAM 或 Flash 真值。内置配置位于 `apps/dicar-desktop/src/vehicleProfiles/builtins/`；用户可从齿轮按钮导入 `.yaml`/`.yml`。
-
-配置按区分大小写的完整 `machine_name` 精确绑定。缺失引用会显示兼容性提示并保留仍可用部分；完全不兼容时仍可通过“全部参数”或“通用 Manifest”访问设备清单。用户配置最多 16 个、合计 2 MiB，单文件最多 256 KiB；同 ID 更新必须明确确认替换，且不能覆盖内置 ID。
-
-## 硬件兼容性
-
-| 硬件/入口 | 当前支持 | 推荐设置 | 遥测安全上限 |
-| --- | --- | --- | --- |
-| nanoUART-wl | Windows 桌面真实串口 | 自动探测，优先 460800 baud | 460800 baud 时最多 8 通道 × 500 Hz |
-| HC-05 | Windows Bluetooth Classic SPP 传出 COM | 先在 Windows 配对，再自动探测 | 通常 4 通道 × 50 Hz；9600 baud 时 2 通道 × 10 Hz |
-| 通用串口 | Windows 桌面 COM | 选择与 MCU 一致的波特率 | 根据波特率自动限制 |
-| Web Serial | 可发现并授权浏览器串口 | Chromium 系浏览器 | 真实 DCTP 会话尚未接入 |
-
-真实硬件的接线、Windows 配对和故障排查见[用户手册](docs/user-guide.md)。
-
-## 文档
-
-- [用户手册：安装、接线、调参、波形与排障](docs/user-guide.md)
-- [开发文档：架构、环境、测试、协议与打包](docs/development.md)
-- [DCTP v1 协议设计](docs/superpowers/specs/2026-08-10-dicar-serial-collaboration-protocol-design.md)
-
-## 当前限制
-
-- 无线固件烧录流程尚未接入桌面 UI；当前版本聚焦参数调试和遥测。
-- 纯 Web 客户端尚不能建立真实 DCTP 设备会话。
-- 权限和控制权是本地演示策略，不是云端安全或分布式租约系统。
-- 云账户、团队协作、远程控制、插件市场和多车并发仍属于后续版本。
-- AI 自动调参需要联网调用 DeepSeek API；实验编排要求车端把目标量（如目标速度）暴露为可写参数，且首轮应在架空或安全条件下进行。
-- 手机、平板、macOS 和 Linux 客户端尚未发布。
-- nanoUART-wl 与 HC-05 的软件适配已完成，但仍需要在用户的具体模块、固件和赛场环境中进行实体链路验证。
-
-## 开发与验证
-
-需要 Node.js 22 或更高、pnpm 11 和 Rust stable：
+可在 Release 页同时下载对应 `SHA256SUMS-*.txt`，在 PowerShell 中校验文件：
 
 ```powershell
-pnpm install --frozen-lockfile
-pnpm dev
+Get-FileHash .\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe -Algorithm SHA256
 ```
 
-浏览器打开 `http://127.0.0.1:5173/`。完整构建、测试、模拟器和 Windows 打包命令见[开发文档](docs/development.md)。
+输出应与校验文件中对应记录一致。
 
-## 项目状态
+## ✨ 功能特性
 
-0.1.2 是可安装、可运行模拟器、可接入 Windows COM 的首个硬件兼容版本。项目仍处于首版迭代阶段，协议和核心状态管理已有自动化测试保障，但真实车辆接入前仍应先在断电、安全架起或低功率条件下验证参数范围与控制方向。
+- **实时调试**
+  - 总览：车速、RPM、航向角、角速度、电池、转向输出关键量一屏掌握
+  - 中文示波器：中文曲线名 + 协议 key 辅助；工作组一键选通道（速度 / 航向 / 角速度 / 电源 / 电机 / 循迹）；A/B 双游标测 Δt、鼠标探针、冻结、时间窗、局部/全范围 Y 轴
+  - Speed Lab / Heading Lab：速度环、航向外环 + 角速度内环在线整定，误差曲线单独放大
+  - 自定义环：任意 PID 环字段映射，支持普通 / 专家两种模式
+- **车辆实验**：阶跃分析 + 本地规则调参建议、自动扫参、系统辨识（FOPDT 拟合 → IMC / ZN 增益）、可选的 DeepSeek AI 调参助手（见「AI 调参助手与隐私」）、电源 ADC 监控、单电机实验、多电机一致性 / IMU 零偏检查
+- **参数与赛道**：统一读写 MCU 参数、参数方案保存/恢复、赛道工程（圈速 + Corner Analyzer 入弯/出弯/弯道耗时分析）、实验档案与曲线比较
+- **可靠参数同步**：发送缓冲区、同 key 合并、`seq` 序号、ACK `ok/error`、超时重试、回读校验、断线保留待发送
+- **多种连接**：仿真 / 串口 / 蓝牙串口 / BLE GATT / TCP
+- **工具**：系统诊断、协议监视器（TX/RX 原始报文）、MSP（MSPM0 / MSP430）接入帮助
+
+## 🚗 支持的车型
+
+车型由 `CAR_LAB/vehicles/` 下的 YAML 描述，切换车型自动重新加载字段映射与连接默认值：
+
+通用两轮差速、通用四电机差速、Ackermann 舵机转向、**麦克纳姆轮全向车**、**两轮平衡车**、**舵机循迹车**、MSPM0 / MSP430 / STM32 双电机、ESP32 Wi‑Fi、BLE 无线车、双/四电机仿真车，以及**自定义车型模板**。
+
+> **麦轮专属支持**：电机层 FL/FR/RL/RR（`fl_rpm`/`fr_rpm`/`rl_rpm`/`rr_rpm`）、底盘运动解算层 Vx/Vy/Wz（目标 + 实际，方便直接调底盘 PID）、示波器「麦轮运动」专属工作组。
+
+**车型插件化**：既支持旧的扁平文件 `vehicles/<name>.yaml`，也支持插件目录 `vehicles/<name>/config.yaml`——**新增一个车型只需加一个文件夹**，不会因为加功能而丢车型。字段含义与贡献步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 📦 环境要求
+
+- 桌面版：Windows 10/11 x64，无需安装 Python
+- 源码开发：Python **3.10+**（发布构建使用 3.12）
+- 源码依赖：PySide6、pyqtgraph、PyYAML、pyserial、bleak（见 `CAR_LAB/requirements.txt`）
+
+## 🚀 快速开始
+
+### 方式 A：桌面便携版（Windows，推荐给使用者）
+
+从 GitHub Releases 下载并解压便携包，双击 **`DiCAR LAB.exe`**。程序不写入系统目录，不需要安装器；整个目录可直接移动或删除。
+
+### 方式 B：手动运行（推荐给开发者）
+
+```bash
+cd CAR_LAB
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+# source .venv/bin/activate
+
+pip install -r requirements.txt
+python main.py
+```
+
+### 第一次先跑仿真
+
+启动后在顶部「连接方式」选择 **仿真**，点 **连接**。此时会有一台虚拟车持续回传遥测数据，你可以立即体验示波器、Speed/Heading Lab、参数同步等全部功能，无需任何硬件。
+
+## 🔌 通信协议（概览）
+
+上位机与 MCU 之间使用 **一行一条 JSON**（UTF-8，`\n` 分隔）：
+
+| 方向 | 类型 | 示例 |
+| --- | --- | --- |
+| MCU → PC | `TEL` 遥测 | `{"type":"TEL","data":{"actual_rpm":812.3,"yaw":1.2}}` |
+| PC → MCU | `SET` 写参数 | `{"type":"SET","key":"speed_kp","value":0.9,"seq":12}` |
+| PC → MCU | `GET` 读参数 | `{"type":"GET","key":"speed_kp","seq":13}` |
+| PC → MCU | `CMD` 指令 | `{"type":"CMD","key":"target_rpm","value":500}` |
+| MCU → PC | `ACK` 确认 | `{"type":"ACK","key":"speed_kp","value":0.9,"seq":12,"ok":true}` |
+
+完整协议与可靠参数同步实现要点见 [`CAR_LAB/docs/MCU_to_PC_通信协议与可靠参数同步开发手册_v1.3.1.md`](CAR_LAB/docs/MCU_to_PC_通信协议与可靠参数同步开发手册_v1.3.1.md)。
+
+### STM32F103 + HC-05 快速连接
+
+1. MCU 与 HC-05 使用 115200 baud 串口（STM32F103 巡线车自 v1.8.0 起固件与 `vehicles/stm32f103_line_car.yaml` 均为 115200-8N1），按上方 JSON Line 协议每行发送一条 UTF-8 JSON。
+2. Windows 先配对 HC-05，记下系统分配的串口号。
+3. 软件选择 `STM32F103 循迹车` 车型与「串口」连接方式，选择对应 COM 口后连接。
+4. 先架空车轮并保持急停可用，再验证遥测、ACK 与参数回读；不要在未限幅、未配置通信超时停车时落地运行。
+
+## 🗂️ 目录结构
+
+```
+DiCAR-LAB/
+├── DiCAR_Launcher.py / .bat   # 图形化启动器（建虚拟环境 + 装依赖 + 启动）
+├── dicar_lab.spec             # Windows 便携 ZIP 冻结配置
+├── dicar_lab_onefile.spec     # Windows 单文件版冻结配置
+├── build_portable_windows.bat # 生成便携 ZIP
+├── build_onefile_windows.ps1  # 生成单文件 exe
+├── CAR_LAB/
+│   ├── main.py               # 程序入口
+│   ├── core/                 # 数据总线、协议、传输(串口/BLE/TCP/仿真)、配置、分析
+│   ├── ui/                   # 各功能页面（示波器、Speed/Heading Lab、赛道工程…）
+│   ├── vehicles/             # 车型（扁平 *.yaml 或插件目录 <name>/config.yaml）
+│   ├── docs/                 # 各版本说明与 MCU 通信协议手册
+│   └── requirements.txt
+├── LICENSE
+├── THIRD-PARTY-NOTICES.md    # 第三方组件版权声明
+├── CHANGELOG.md
+└── README.md
+```
+
+## ⚠️ 安全提示
+
+上位机**不是唯一安全层**。真实车辆的 MCU 必须独立实现：通信超时停车、输出限幅、异常保护和必要的物理急停。切勿仅依赖上位机保证安全。
+
+### AI 调参助手与隐私
+
+「AI 调参」页的 DeepSeek 助手是**可选功能，默认离线**：不配置 Key 时只使用本地规则，软件不会联网。
+
+- **Key 来源与存储**：在页内输入并「保存 Key」后，Key 以明文保存在本机 QSettings（Windows 注册表 `HKCU\Software\DiCAR\DiCAR LAB`，键 `ai/deepseek_api_key`）；也可以改用环境变量 `DEEPSEEK_API_KEY`。点「清除」即从 QSettings 删除。Key 不会写入日志、实验档案或车型配置。
+- **发送内容**：点击「请求 AI 建议」时，会通过 HTTPS 把当前车型显示名、速度环当前参数与范围、最近一次阶跃指标、最近 8 条阶跃实验的参数/指标、系统辨识模型（如有）发送到 `api.deepseek.com`。教学环境若不希望实验数据出境，请勿配置 Key。
+- **建议不会自动生效**：返回的建议只展示在表格中，经过范围/幅度校验后仍需手动点「应用全部建议」；实车模式还要先架空并勾选安全确认，且会再次弹窗列出每个参数的当前值 → 建议值。请求前必须先在参数页「读取全部」，否则会拒绝请求。
+- **评分权重**：阶跃评分可在车型 YAML 的 `speed_lab.score_weights` 里覆盖（键：`rmse_pct`、`steady_pct`、`overshoot_pct`、`rise_s`、`settling_s`、`crossings`）。
+
+### 无限烧录路线图
+
+v1.8.0 已接入真实无线烧录：固件烧录页通过内置 stm32flash 与 HC-05 蓝牙串口直接烧录 STM32 固件（自动断开车辆连接、实时日志、失败诊断）。使用前将车辆 BOOT0 跳线帽置于 1 并断电重启，烧录完成后拨回 0。
+
+已支持芯片系列（按验证等级）：**STM32F1**（实车实测：F103 + HC-05 循迹车）、**STM32F4**（协议级支持，同一 AN3155 串口 bootloader，烧录页可切换芯片系列；F4 bootloader 以 USART1 PA9/PA10 为主接口、采用扇区擦除，耗时更长，个别型号高波特率握手受限时可降为 9600）、**TI MSPM0G3507**（软件已实现：内置 TI ROM BSL 驱动，按 SLAU887 走 9600-8N1、UART0 PA10/PA11，已通过协议仿真器的全流程测试，**未在实车验证**；蓝牙模块需配置为 9600-8N1（与 STM32 车不同），固件 ≤128KB，MSPM0G3519 为后续目标）。其他 STM32 系列理论上可按同一后端扩展，欢迎提交车型档案与实测反馈。
+
+后续无限烧录将通过可替换后端扩展，并保留每次烧录前校验、写后验证、可取消、可审计日志和失败即停等约束。启用真实烧录前仍需针对具体芯片、探针、供电与恢复流程单独验证。
+
+## 开发与构建
+
+```powershell
+# 运行测试
+.\CAR_LAB\.venv\Scripts\python.exe -m unittest discover -s tests -v
+
+# 生成 release\DiCAR-LAB-v1.15.0-Windows-x64.zip
+.\build_portable_windows.bat
+
+# 生成 release\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe（单文件版）
+.\build_onefile_windows.ps1
+```
+
+GitHub Actions 会在 pull request 与 main 分支更新时执行测试和 Windows 构建；推送 `v*` 标签时会把便携 ZIP、单文件 exe 与各自的 `SHA256SUMS` 校验文件发布到 GitHub Releases。
+
+## 🤝 贡献
+
+欢迎 Issue 与 Pull Request。新增车型（v1.6.1 插件化后）只需在 `vehicles/` 下加一个目录即可；新增控制环可用「自定义环 + 专家模式」直接映射 MCU 字段。
+
+## 📄 许可证
+
+本项目采用 [MIT License](LICENSE) 开源，版权归 tluda. 所有。你可以自由使用、修改、分发与商用，仅需保留版权与许可声明。项目包含的第三方组件（IKUN CAR LAB 原始代码、stm32flash 工具）及其许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
