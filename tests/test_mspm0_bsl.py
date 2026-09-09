@@ -12,14 +12,12 @@ from core.mspm0_bsl import (
     MSPM0G_FLASH_END,
     BslCancelled,
     BslError,
-    CoreStatus,
     Mspm0RomBsl,
     encode_command,
     flash_image,
     mspm0_crc32,
-    decode_core_response,
 )
-from bsl_simulator import FLASH_BASE, FLASH_SIZE, FakeBslDevice, FakeSerial
+from bsl_simulator import FLASH_BASE, FakeBslDevice, FakeSerial
 
 IMAGE = bytes(range(256)) * 64  # 16 KiB pseudo firmware
 

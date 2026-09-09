@@ -69,7 +69,6 @@ class ProfileManagerSafetyTests(unittest.TestCase):
         self.assertEqual("c__d", pm_module.ProfileManager._sanitize_profile_name(page, "c:\\d"))
 
     def test_save_with_traversal_name_stays_inside_profiles_dir(self):
-        import ui.profile_manager as pm_module
 
         page = self._make_page()
         page.values = {"speed_kp": 1.5}
@@ -89,7 +88,6 @@ class ProfileManagerSafetyTests(unittest.TestCase):
             (Path(self._tmp.name) / "profiles" / "t1").resolve()))
 
     def test_overwrite_requires_confirmation(self):
-        import ui.profile_manager as pm_module
 
         page = self._make_page()
         page.values = {"speed_kp": 1.0}

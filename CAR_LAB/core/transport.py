@@ -297,8 +297,19 @@ class TransportManager(QObject):
         was = self.connected
         self.connected = False
         self.kind = None
+        self.reset_param_state()
         if was:
             self.bus.connection.emit(False, "已断开")
+
+    def reset_param_state(self):
+        """清空参数缓存与待发/在飞队列（断开或切换车型时调用）。"""
+        self.param_cache = {}
+        self._param_set_pending = {}
+        self._param_set_order = deque()
+        self._param_get_pending = deque()
+        self._param_get_set = set()
+        self._param_inflight = None
+        self._param_backoff_until = 0.0
 
     def send_obj(self, obj):
         if not self.connected:
@@ -310,7 +321,10 @@ class TransportManager(QObject):
         elif self.kind == "serial":
             self._serial_write_sig.emit(raw)
         elif self.kind == "tcp":
-            self.sock.sendall(raw)
+            try:
+                self.sock.sendall(raw)
+            except (BlockingIOError, OSError) as e:
+                self.bus.tx_error.emit(f"TCP 发送失败: {e}")
         elif self.kind == "ble":
             self.ble_link.send(raw)
 
@@ -478,6 +492,11 @@ class TransportManager(QObject):
                     data = self.sock.recv(65536)
                     if data:
                         self.protocol.feed(data)
+                    else:
+                        # recv 返回空字节：对端已关闭连接
+                        self.disconnect()
+                        self.bus.connection.emit(False, "TCP 对端已关闭")
+                        return
                 except BlockingIOError:
                     pass
         except Exception as e:

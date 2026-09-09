@@ -41,6 +41,11 @@ CAR_LAB/theme/
 # ZCode 会话工作目录
 .zcode/
 
+# Agent 会话工作区
+.claude_tasks/
+.rivet/
+.planning/
+
 # 生成的报告
 **/reports/*
 

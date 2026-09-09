@@ -1,9 +1,9 @@
 
 from collections import deque
-import time, statistics
+import time
 import pyqtgraph as pg
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QWidget,QHBoxLayout,QVBoxLayout,QGridLayout,QGroupBox,QLabel,QPushButton,QDoubleSpinBox,QComboBox,QCheckBox,QPlainTextEdit,QFrame
+from PySide6.QtWidgets import QWidget,QHBoxLayout,QVBoxLayout,QGridLayout,QGroupBox,QLabel,QPushButton,QDoubleSpinBox,QComboBox,QCheckBox,QPlainTextEdit
 import ui.theme as theme
 
 class SpeedLab(QWidget):

@@ -2,7 +2,6 @@ import logging
 import re
 import time
 import yaml
-from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QLineEdit,QPushButton,QComboBox,QPlainTextEdit,QMessageBox,QFileDialog
 from core.paths import data_root
 ROOT=data_root()

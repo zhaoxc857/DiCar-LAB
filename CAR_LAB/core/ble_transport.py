@@ -1,7 +1,6 @@
 import asyncio
 import queue
 import threading
-import time
 
 try:
     from bleak import BleakClient, BleakScanner
@@ -130,9 +129,9 @@ class BleLink:
             try:
                 disconnected = asyncio.Event()
 
-                def _on_disconnect(_client):
+                def _on_disconnect(_client, _ev=disconnected):
                     try:
-                        disconnected.set()
+                        _ev.set()
                     except Exception:
                         pass
 

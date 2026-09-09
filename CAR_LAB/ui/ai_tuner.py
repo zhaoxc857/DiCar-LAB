@@ -18,7 +18,7 @@ class AITunerPage(QWidget):
         start=QPushButton("开始一次阶跃分析"); start.setObjectName("primary"); start.clicked.connect(self._start);stop=QPushButton("立即停止");stop.clicked.connect(self._stop)
         g.addWidget(QLabel("目标 RPM"),0,0);g.addWidget(self.target,0,1);g.addWidget(QLabel("采集(s)"),0,2);g.addWidget(self.seconds,0,3);g.addWidget(self.unlock,1,0,1,4);g.addWidget(start,2,0,1,2);g.addWidget(stop,2,2,1,2);root.addWidget(box)
         root.addWidget(self._build_sweep_box())
-        self.out=QPlainTextEdit();self.out.setReadOnly=True;root.addWidget(self.out,1)
+        self.out=QPlainTextEdit();self.out.setReadOnly(True);root.addWidget(self.out,1)
         bus.telemetry.connect(self._tel);self.timer=QTimer(self);self.timer.timeout.connect(self._tick);self.timer.start(50)
         # 扫参状态机
         self.sweep_phase="idle";self.sweep_candidates=[];self.sweep_idx=0;self.sweep_samples=[];self.sweep_results=[];self.sweep_param_key="";self.sweep_original=None;self.sweep_phase_until=0.0;self.sweep_started=0.0

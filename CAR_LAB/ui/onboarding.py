@@ -34,7 +34,7 @@ class OnboardingDialog(QDialog):
         self.resize(560, 320)
         root = QVBoxLayout(self)
         self.stack = QStackedWidget()
-        for title, body, (button_text, page_index) in STEPS:
+        for title, body, _ in STEPS:
             page = QLabel(f"<h3>{title}</h3><p>{body.replace(chr(10), '<br>')}</p>")
             page.setWordWrap(True)
             self.stack.addWidget(page)

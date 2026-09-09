@@ -27,11 +27,20 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
             jobs["release"].get("if"),
             "发布 job 必须只在 v 标签推送时触发",
         )
-        self.assertEqual("build", jobs["release"].get("needs"))
+        # 发布必须同时依赖 Windows 构建与 Linux 测试 job
+        self.assertEqual(["build", "test-linux"], jobs["release"].get("needs"))
 
-        build_steps = " ".join(
-            str(step) for step in jobs["build"]["steps"]
-        )
+        # Linux 测试 job：只读权限、offscreen 跑全量单测
+        self.assertIn("test-linux", jobs)
+        self.assertEqual(jobs["test-linux"]["permissions"]["contents"], "read")
+        self.assertEqual(jobs["test-linux"]["env"]["QT_QPA_PLATFORM"], "offscreen")
+        linux_steps = " ".join(str(step) for step in jobs["test-linux"]["steps"])
+        self.assertIn("python -m unittest discover -s tests -v", linux_steps)
+
+        # build job 在测试之前先跑 ruff
+        build_names = [step.get("name") for step in jobs["build"]["steps"]]
+        self.assertLess(build_names.index("Lint (ruff)"), build_names.index("Run test suite"))
+        self.assertIn("python -m ruff check .", source)
         self.assertIn("python -m unittest discover -s tests -v", source)
         self.assertIn("build_portable_windows.ps1", source)
         self.assertIn("build_onefile_windows.ps1", source)

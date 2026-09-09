@@ -36,7 +36,6 @@ from __future__ import annotations
 import time
 import zlib
 from enum import IntEnum
-from pathlib import Path
 
 REQUEST_HEADER = 0x80
 RESPONSE_HEADER = 0x08

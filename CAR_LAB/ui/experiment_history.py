@@ -1,6 +1,5 @@
 from __future__ import annotations
 import csv, json, logging, time
-from pathlib import Path
 import pyqtgraph as pg
 from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QTableWidget,QTableWidgetItem,QPushButton,QPlainTextEdit,QFileDialog,QMessageBox,QAbstractItemView
 from core.history_store import HistoryStore

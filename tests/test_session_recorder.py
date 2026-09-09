@@ -56,7 +56,7 @@ class SessionRecorderTests(unittest.TestCase):
                 "core.session_recorder.recordings_dir",
                 return_value=Path(tmp),
             ):
-                path = recorder.start()
+                recorder.start()
                 bus.telemetry.emit({"battery": 12.0, "speed": 1.0, "name": "x"})
                 bus.telemetry.emit({"battery": 11.9})
                 out = recorder.stop()

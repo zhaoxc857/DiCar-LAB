@@ -1,12 +1,11 @@
 
 from collections import deque
 import time
-import math
 import pyqtgraph as pg
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QListWidget,
-    QListWidgetItem, QLineEdit, QComboBox, QCheckBox, QDoubleSpinBox, QFrame,
+    QListWidgetItem, QLineEdit, QComboBox, QDoubleSpinBox, QFrame,
     QFileDialog
 )
 

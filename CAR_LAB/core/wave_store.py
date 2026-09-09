@@ -7,7 +7,6 @@ loads back as None, so sparse channels survive a round trip.
 """
 
 import csv
-from pathlib import Path
 
 
 def save_wave_csv(path, times, channels) -> None:

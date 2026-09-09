@@ -1,6 +1,6 @@
 from PySide6.QtCore import Qt, QSettings, QTimer
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QMainWindow, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QComboBox, QLineEdit, QSpinBox, QMessageBox, QFrame, QTreeWidget,
     QTreeWidgetItem, QStackedWidget, QSplitter, QMenu, QToolButton, QDialog
 )
@@ -388,6 +388,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("vehicle/last", str(path))
         if self.transport.connected:
             self.transport.disconnect()
+        # 切换车型：旧车型的参数缓存与待发队列不得带入新车型
+        self.transport.reset_param_state()
         self.config = cfg; self.transport.config = cfg
         self._apply_vehicle_defaults(cfg)
         self._update_parameter_check(cfg)

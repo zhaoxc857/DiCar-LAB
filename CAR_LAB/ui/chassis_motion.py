@@ -11,7 +11,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox, QLabel,
-    QPushButton, QDoubleSpinBox, QComboBox, QMessageBox,
+    QPushButton, QDoubleSpinBox, QMessageBox,
 )
 
 import ui.theme as theme
@@ -178,8 +178,8 @@ class ChassisMotionPage(QWidget):
         for axis in self.axes:
             key = str(axis.get("key"))
 
-            def val(field):
-                k = str(axis.get(field, "")).strip()
+            def val(field, _axis=axis):
+                k = str(_axis.get(field, "")).strip()
                 try:
                     return float(d.get(k)) if k in d else None
                 except Exception:

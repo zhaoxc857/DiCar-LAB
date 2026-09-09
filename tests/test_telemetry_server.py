@@ -89,7 +89,6 @@ class TelemetryServerTests(unittest.TestCase):
 
     def test_slow_client_drops_frames_without_blocking_publish(self):
         """满队列客户端丢帧不阻塞 publish（实时性优先）。"""
-        import queue as _queue
 
         self.server.start()
         client = self.server.state.register_client()

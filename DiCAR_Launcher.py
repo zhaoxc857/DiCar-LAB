@@ -1,8 +1,6 @@
 from __future__ import annotations
 import os
-import sys
 import subprocess
-import importlib
 import traceback
 from pathlib import Path
 import tkinter as tk

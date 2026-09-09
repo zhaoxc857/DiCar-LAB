@@ -3,7 +3,7 @@ DiCAR LAB · 开发者速查卡
 
 发布结构：
   CAR_LAB\                    软件本体（入口 CAR_LAB\main.py）
-  DiCAR_Launcher.py            小白启动器源码
+  DiCAR_Launcher.py            开发者备用启动器（小白路径是打包 exe，见 build_portable_windows.ps1 / release）
   build_portable_windows.bat  Windows 便携版打包脚本
   dicar_lab.spec              PyInstaller 一目录配置
   logs\                       启动/错误日志

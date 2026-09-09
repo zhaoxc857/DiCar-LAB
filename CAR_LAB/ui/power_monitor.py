@@ -2,10 +2,9 @@ from collections import deque
 import time
 import pyqtgraph as pg
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QGroupBox,QLabel
+from PySide6.QtWidgets import QWidget,QVBoxLayout,QGridLayout,QGroupBox,QLabel
 
 import ui.theme as theme
-from ui.widgets import ValueCard
 
 
 def raw_to_voltage(raw, cfg):

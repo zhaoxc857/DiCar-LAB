@@ -97,7 +97,7 @@ python main.py
 
 ### STM32F103 + HC-05 快速连接
 
-1. MCU 与 HC-05 使用 9600 baud 串口，按上方 JSON Line 协议每行发送一条 UTF-8 JSON。
+1. MCU 与 HC-05 使用 115200 baud 串口（STM32F103 巡线车自 v1.8.0 起固件与 `vehicles/stm32f103_line_car.yaml` 均为 115200-8N1），按上方 JSON Line 协议每行发送一条 UTF-8 JSON。
 2. Windows 先配对 HC-05，记下系统分配的串口号。
 3. 软件选择 `STM32F103 循迹车` 车型与「串口」连接方式，选择对应 COM 口后连接。
 4. 先架空车轮并保持急停可用，再验证遥测、ACK 与参数回读；不要在未限幅、未配置通信超时停车时落地运行。

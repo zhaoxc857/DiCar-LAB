@@ -1,0 +1,10 @@
+# 安装：pip install pre-commit && pre-commit install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.16.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+      # 格式化暂时只覆盖 core 与 tests，UI 层分号连写风格待后续迭代统一
+      - id: ruff-format
+        files: ^(CAR_LAB/core/|tests/)
