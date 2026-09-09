@@ -78,6 +78,9 @@ def evaluate_mission(mission: dict, samples: list) -> dict:
     if not metrics:
         return {"metrics": {}, "passed": False, "stars": 0,
                 "detail": "样本不足，未形成有效阶跃"}
+    if metrics.get("reason"):
+        return {"metrics": metrics, "passed": False, "stars": 0,
+                "detail": [f"{metrics['reason']}，未形成有效阶跃"]}
     detail = []
     passed = True
     for metric_name, bound in mission.get("rules", []):

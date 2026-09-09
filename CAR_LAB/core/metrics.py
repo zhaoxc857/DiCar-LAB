@@ -13,6 +13,8 @@ DEFAULT_SCORE_WEIGHTS = {
 
 STEADY_MIN_WINDOW_S = 0.3
 STEADY_MIN_SAMPLES = 3
+# 阶跃幅值低于目标的这一比例时，超调/上升/整定完全由噪声决定，不再计算
+MIN_STEP_AMPLITUDE_RATIO = 1e-3
 
 
 def _steady_window(ts, min_window_s=STEADY_MIN_WINDOW_S, min_samples=STEADY_MIN_SAMPLES):
@@ -72,11 +74,15 @@ def response_metrics(samples, target_key="target", actual_key="actual", time_key
     direction = 1.0 if amp >= 0 else -1.0
     transformed = [(y - initial) * direction for y in ys]
     mag = abs(amp)
+    steady_n = _steady_window(ts)
+    steady_error = sum(abs(r - y) for r, y in zip(rs[-steady_n:], ys[-steady_n:])) / steady_n
+    if mag < MIN_STEP_AMPLITUDE_RATIO * abs(target):
+        # 起点已在目标附近：超调/上升/整定无意义，只返回与幅值无关的量并说明原因
+        return {"target": target, "steady_error": steady_error, "rmse": rmse, "samples": n,
+                "reason": "阶跃幅值过小"}
     peak_idx = max(range(n), key=transformed.__getitem__)
     peak = transformed[peak_idx]
     overshoot = max(0.0, (peak - mag) / max(mag, 1e-9) * 100.0)
-    steady_n = _steady_window(ts)
-    steady_error = sum(abs(r - y) for r, y in zip(rs[-steady_n:], ys[-steady_n:])) / steady_n
 
     t10 = _first_cross(ts, transformed, 0.1 * mag)
     t90 = _first_cross(ts, transformed, 0.9 * mag)

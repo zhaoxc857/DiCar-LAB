@@ -13,8 +13,8 @@
 
 Windows 10/11 x64 用户可直接从 [GitHub Releases](https://github.com/zhaoxc857/DiCar-LAB/releases) 下载。桌面版已经包含 Python 与运行依赖，无需安装 Python、PySide6 或开发工具。两种形态任选其一：
 
-- **单文件版**（推荐）：下载 `DiCAR-LAB-v1.14.0-Windows-x64-onefile.exe`，它是一个独立的 exe，放到任意位置双击即用，无需解压。启动时程序会先自解压，首次窗口弹出约需 2~3 秒，属正常现象。
-- **便携文件夹版**：下载 `DiCAR-LAB-v1.14.0-Windows-x64.zip`，完整解压（不要直接在压缩包内运行）后双击其中的 `DiCAR LAB.exe`。
+- **单文件版**（推荐）：下载 `DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe`，它是一个独立的 exe，放到任意位置双击即用，无需解压。启动时程序会先自解压，首次窗口弹出约需 2~3 秒，属正常现象。
+- **便携文件夹版**：下载 `DiCAR-LAB-v1.15.0-Windows-x64.zip`，完整解压（不要直接在压缩包内运行）后双击其中的 `DiCAR LAB.exe`。
 
 第一次使用先在顶部把「连接方式」选为「仿真」，再点「连接」。确认界面与示波器正常后，再连接真实车辆。
 
@@ -23,7 +23,7 @@ Windows 10/11 x64 用户可直接从 [GitHub Releases](https://github.com/zhaoxc
 可在 Release 页同时下载对应 `SHA256SUMS-*.txt`，在 PowerShell 中校验文件：
 
 ```powershell
-Get-FileHash .\DiCAR-LAB-v1.14.0-Windows-x64-onefile.exe -Algorithm SHA256
+Get-FileHash .\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe -Algorithm SHA256
 ```
 
 输出应与校验文件中对应记录一致。
@@ -35,7 +35,7 @@ Get-FileHash .\DiCAR-LAB-v1.14.0-Windows-x64-onefile.exe -Algorithm SHA256
   - 中文示波器：中文曲线名 + 协议 key 辅助；工作组一键选通道（速度 / 航向 / 角速度 / 电源 / 电机 / 循迹）；A/B 双游标测 Δt、鼠标探针、冻结、时间窗、局部/全范围 Y 轴
   - Speed Lab / Heading Lab：速度环、航向外环 + 角速度内环在线整定，误差曲线单独放大
   - 自定义环：任意 PID 环字段映射，支持普通 / 专家两种模式
-- **车辆实验**：AI 规则调参与阶跃测试、电源 ADC 监控、单电机实验、多电机一致性 / IMU 零偏检查
+- **车辆实验**：阶跃分析 + 本地规则调参建议、自动扫参、系统辨识（FOPDT 拟合 → IMC / ZN 增益）、可选的 DeepSeek AI 调参助手（见「AI 调参助手与隐私」）、电源 ADC 监控、单电机实验、多电机一致性 / IMU 零偏检查
 - **参数与赛道**：统一读写 MCU 参数、参数方案保存/恢复、赛道工程（圈速 + Corner Analyzer 入弯/出弯/弯道耗时分析）、实验档案与曲线比较
 - **可靠参数同步**：发送缓冲区、同 key 合并、`seq` 序号、ACK `ok/error`、超时重试、回读校验、断线保留待发送
 - **多种连接**：仿真 / 串口 / 蓝牙串口 / BLE GATT / TCP
@@ -128,6 +128,15 @@ DiCAR-LAB/
 
 上位机**不是唯一安全层**。真实车辆的 MCU 必须独立实现：通信超时停车、输出限幅、异常保护和必要的物理急停。切勿仅依赖上位机保证安全。
 
+### AI 调参助手与隐私
+
+「AI 调参」页的 DeepSeek 助手是**可选功能，默认离线**：不配置 Key 时只使用本地规则，软件不会联网。
+
+- **Key 来源与存储**：在页内输入并「保存 Key」后，Key 以明文保存在本机 QSettings（Windows 注册表 `HKCU\Software\DiCAR\DiCAR LAB`，键 `ai/deepseek_api_key`）；也可以改用环境变量 `DEEPSEEK_API_KEY`。点「清除」即从 QSettings 删除。Key 不会写入日志、实验档案或车型配置。
+- **发送内容**：点击「请求 AI 建议」时，会通过 HTTPS 把当前车型显示名、速度环当前参数与范围、最近一次阶跃指标、最近 8 条阶跃实验的参数/指标、系统辨识模型（如有）发送到 `api.deepseek.com`。教学环境若不希望实验数据出境，请勿配置 Key。
+- **建议不会自动生效**：返回的建议只展示在表格中，经过范围/幅度校验后仍需手动点「应用全部建议」；实车模式还要先架空并勾选安全确认，且会再次弹窗列出每个参数的当前值 → 建议值。请求前必须先在参数页「读取全部」，否则会拒绝请求。
+- **评分权重**：阶跃评分可在车型 YAML 的 `speed_lab.score_weights` 里覆盖（键：`rmse_pct`、`steady_pct`、`overshoot_pct`、`rise_s`、`settling_s`、`crossings`）。
+
 ### 无限烧录路线图
 
 v1.8.0 已接入真实无线烧录：固件烧录页通过内置 stm32flash 与 HC-05 蓝牙串口直接烧录 STM32 固件（自动断开车辆连接、实时日志、失败诊断）。使用前将车辆 BOOT0 跳线帽置于 1 并断电重启，烧录完成后拨回 0。
@@ -142,10 +151,10 @@ v1.8.0 已接入真实无线烧录：固件烧录页通过内置 stm32flash 与 
 # 运行测试
 .\CAR_LAB\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
-# 生成 release\DiCAR-LAB-v1.14.0-Windows-x64.zip
+# 生成 release\DiCAR-LAB-v1.15.0-Windows-x64.zip
 .\build_portable_windows.bat
 
-# 生成 release\DiCAR-LAB-v1.14.0-Windows-x64-onefile.exe（单文件版）
+# 生成 release\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe（单文件版）
 .\build_onefile_windows.ps1
 ```
 

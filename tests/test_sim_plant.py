@@ -116,6 +116,11 @@ class SpeedLoopCalibrationTests(unittest.TestCase):
 
 
 class HeadingLoopCalibrationTests(unittest.TestCase):
+    GAINS = {
+        "heading_kp": 2.4, "heading_ki": 0.0, "heading_kd": 0.12,
+        "yaw_rate_kp": 0.85, "yaw_rate_ki": 0.06, "yaw_rate_kd": 0.01,
+    }
+
     def test_mission3_initial_fails(self):
         m = heading_metrics(0.8, 0.0, 0.05)
         slow = m["settling_time_s"] is None or m["settling_time_s"] > 2.5
@@ -127,12 +132,41 @@ class HeadingLoopCalibrationTests(unittest.TestCase):
         self.assertLessEqual(m["settling_time_s"], 2.0)
         self.assertLessEqual(m["steady_error"], 3.0)
 
+    def test_crossing_180_has_no_derivative_kick(self):
+        """170° → −170°（最短路径 20°）穿越 ±180° 时外环 D 项不得产生饱和尖峰。"""
+        loop = HeadingLoop(None, 0.02)
+        for _ in range(400):
+            loop.step(170.0, self.GAINS, 0.02)
+        self.assertAlmostEqual(170.0, loop.yaw, delta=1.0)
+        max_rate = max_steer = max_gyro = 0.0
+        wrapped = False
+        for _ in range(150):
+            r = loop.step(-170.0, self.GAINS, 0.02)
+            wrapped = wrapped or r["yaw"] < 0.0
+            max_rate = max(max_rate, abs(r["target_yaw_rate"]))
+            max_steer = max(max_steer, abs(r["steering_output"]))
+            max_gyro = max(max_gyro, abs(r["gyro_z"]))
+        self.assertTrue(wrapped, "航向应已穿越 ±180°")
+        self.assertLess(max_rate, 120.0, "目标角速度不应顶到 ±180 限幅")
+        self.assertLess(max_steer, 90.0, "转向输出不应饱和 100%")
+        self.assertLess(max_gyro, 60.0)
+        self.assertAlmostEqual(-170.0, r["yaw"], delta=1.0)
+
 
 class CustomLoopTests(unittest.TestCase):
     def test_tracks_target(self):
         gains = {"custom_kp": 1.2, "custom_ki": 0.08, "custom_kd": 0.0}
         m = response_metrics(simulate_step(lambda dt: CustomLoop(None, dt), gains, 40.0, 6.0))
         self.assertLess(m["steady_error"], 2.0)
+
+    def test_default_gains_settle_quickly(self):
+        """自定义环默认增益在新 plant 下不能退化为「几秒钟慢爬」。"""
+        gains = {"custom_kp": 1.2, "custom_ki": 0.08, "custom_kd": 0.0}
+        m = response_metrics(simulate_step(lambda dt: CustomLoop(None, dt), gains, 50.0, 5.0))
+        self.assertIsNotNone(m["settling_time_s"])
+        self.assertLessEqual(m["settling_time_s"], 1.5)
+        self.assertLess(m["overshoot_pct"], 10.0)
+        self.assertLess(m["rise_time_s"], 1.0)
 
 
 class TransportIntegrationTests(unittest.TestCase):
@@ -174,6 +208,31 @@ class TransportIntegrationTests(unittest.TestCase):
         self.assertNotEqual(0.0, last["motor_pwm"])
         transport.command("emergency_stop", 1)
         self.assertEqual(0.0, transport.sim_loops["speed"].pid.integral)
+        transport.shutdown()
+
+    def test_emergency_stop_clears_heading_and_custom_targets(self):
+        """急停既 reset 闭环又必须清目标，否则航向环会带着旧目标提前起步。"""
+        from core.bus import DataBus
+        from core.protocol import JsonLineProtocol
+        from core.transport import TransportManager
+
+        bus = DataBus()
+        transport = TransportManager(bus, JsonLineProtocol(bus), {"vehicle": {"display_name": "t"}})
+        transport.connect_sim()
+        transport.sim_timer.stop()
+        transport.command("target_yaw", 90.0)
+        transport.command("custom_target", 30.0)
+        for _ in range(300):
+            transport._sim_tick()
+        self.assertGreater(transport.sim["yaw"], 45.0)
+        transport.command("emergency_stop", 1)
+        self.assertEqual(0.0, transport.sim["target_yaw"])
+        self.assertEqual(0.0, transport.sim["custom_target"])
+        self.assertEqual(0.0, transport.sim_loops["heading"].yaw)
+        for _ in range(50):
+            transport._sim_tick()
+        self.assertAlmostEqual(0.0, transport.sim["yaw"], delta=0.5, msg="急停后 1 s 稳定期内航向不得自行转动")
+        self.assertAlmostEqual(0.0, transport.sim["custom_feedback"], delta=0.5)
         transport.shutdown()
 
 

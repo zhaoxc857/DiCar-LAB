@@ -111,7 +111,7 @@ GENERIC_PLANT_DEFAULTS = {
     "tau": 0.25,
     "zeta": 0.9,
     "delay_steps": 2,
-    "ki_scale": 12.0,
+    "ki_scale": 36.0,           # 使默认 custom_ki=0.08 在 1 s 内消除比例稳态误差（0.08×36≈2.9）
     "i_limit": 10000.0,
 }
 
@@ -260,6 +260,7 @@ class HeadingLoop:
         self.outer = PidController(0.0, 0.0, 0.0, -lim, lim, dt, i_limit=float(c["heading_i_limit"]))
         self.inner = PidController(0.0, 0.0, 0.0, -100.0, 100.0, dt, i_limit=float(c["rate_i_limit"]))
         self.yaw = 0.0
+        self.yaw_unwrapped = 0.0   # 不 wrap 的累计航向：外环 D 项必须吃连续量，跨 ±180° 不能出现差分冲击
         self.gyro = 0.0
         self.target_rate = 0.0
         self.steer = 0.0
@@ -275,7 +276,7 @@ class HeadingLoop:
         self.outer.reset()
         self.inner.reset()
         self.plant.reset()
-        self.yaw = self.gyro = self.target_rate = self.steer = 0.0
+        self.yaw = self.yaw_unwrapped = self.gyro = self.target_rate = self.steer = 0.0
 
     def step(self, target_yaw, gains=None, dt=None, speed_factor=1.0):
         if gains is not None:
@@ -284,12 +285,15 @@ class HeadingLoop:
                 (gains.get("yaw_rate_kp", 0.85), gains.get("yaw_rate_ki", 0.06), gains.get("yaw_rate_kd", 0.01)),
             )
         e_yaw = angle_error_deg(target_yaw, self.yaw)
-        # 外环以误差形式喂给 PID（target=e_yaw, measured=0 不可用于 D），故 D 直接用航向增量
-        rate_cmd = self.outer.update(self.yaw + e_yaw, self.yaw)
+        # 外环以误差形式喂给 PID（target=e_yaw, measured=0 不可用于 D），故 D 直接用航向增量；
+        # 测量值用累计航向而非 wrap 后的 yaw，否则穿越 ±180° 时 D 项会出现 ±18000 deg/s 的差分冲击
+        rate_cmd = self.outer.update(self.yaw_unwrapped + e_yaw, self.yaw_unwrapped)
         lim = float(self.plant.cfg["max_target_rate"])
         self.target_rate = _clamp(rate_cmd / max(1e-6, float(speed_factor)), -lim, lim)
         self.steer = self.inner.update(self.target_rate, self.gyro)
+        prev_yaw = self.yaw
         self.gyro, self.yaw = self.plant.step(self.steer, dt)
+        self.yaw_unwrapped += angle_error_deg(self.yaw, prev_yaw)
         return {
             "target_yaw": float(target_yaw),
             "yaw": self.yaw,

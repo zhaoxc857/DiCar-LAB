@@ -81,9 +81,67 @@ class TcpTransportTests(unittest.TestCase):
             self.assertIsNone(transport.sock)
             self.assertFalse(messages[-1][0])
             self.assertIn("对端", messages[-1][1])
+            # 断开事件只发一次，且带真实原因（不是先「已断开」再「对端已关闭」）
+            downs = [m for m in messages if not m[0]]
+            self.assertEqual(1, len(downs), downs)
         finally:
             transport.shutdown()
             server.close()
+
+    def _fake_socket_transport(self, sock):
+        transport = self._make_transport()
+        messages = []
+        errors = []
+        transport.bus.connection.connect(lambda ok, text: messages.append((ok, text)))
+        transport.bus.event.connect(lambda name, payload: errors.append((name, payload)))
+        transport.kind = "tcp"
+        transport.connected = True
+        transport.sock = sock
+        return transport, messages, errors
+
+    def test_recv_connection_reset_marks_disconnected(self):
+        class ResetSock:
+            closed = False
+
+            def recv(self, n):
+                raise ConnectionResetError(10054, "远程主机强迫关闭了一个现有的连接")
+
+            def close(self):
+                self.closed = True
+
+        sock = ResetSock()
+        transport, messages, errors = self._fake_socket_transport(sock)
+        try:
+            for _ in range(3):
+                transport._poll()
+            self.assertFalse(transport.connected)
+            self.assertIsNone(transport.sock)
+            self.assertTrue(sock.closed)
+            downs = [m for m in messages if not m[0]]
+            self.assertEqual(1, len(downs), downs)
+            self.assertIn("TCP 连接异常", downs[0][1])
+            self.assertEqual([], [e for e in errors if e[0] == "transport_error"])
+        finally:
+            transport.shutdown()
+
+    def test_sendall_os_error_marks_disconnected(self):
+        class BrokenSock:
+            def sendall(self, data):
+                raise BrokenPipeError(32, "Broken pipe")
+
+            def close(self):
+                pass
+
+        transport, messages, _ = self._fake_socket_transport(BrokenSock())
+        tx_errors = []
+        transport.bus.tx_error.connect(tx_errors.append)
+        try:
+            transport.send_obj({"type": "CMD", "key": "emergency_stop", "value": 1})
+            self.assertFalse(transport.connected)
+            self.assertEqual(1, len(tx_errors))
+            self.assertEqual([(False, "TCP 连接异常: [Errno 32] Broken pipe")], messages)
+        finally:
+            transport.shutdown()
 
     def test_send_blocking_error_reports_tx_error_without_raising(self):
         class BlockingSock:

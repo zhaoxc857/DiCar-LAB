@@ -306,7 +306,9 @@ class TransportManager(QObject):
         self.bus.connection.emit(True, f"TCP {host}:{port}")
         self._service_param_queue()
 
-    def disconnect(self):
+    def disconnect(self, reason="已断开"):
+        """断开当前链路。参数缓存与队列只在「真正曾连接」时清理：
+        离线时排队的 set_param 必须在随后的 connect_* 中自动下发。"""
         self.sim_timer.stop()
         if self.kind == "serial":
             self._serial_generation += 1
@@ -321,9 +323,9 @@ class TransportManager(QObject):
         was = self.connected
         self.connected = False
         self.kind = None
-        self.reset_param_state()
         if was:
-            self.bus.connection.emit(False, "已断开")
+            self.reset_param_state()
+            self.bus.connection.emit(False, str(reason))
 
     def reset_param_state(self):
         """清空参数缓存与待发/在飞队列（断开或切换车型时调用）。"""
@@ -347,8 +349,12 @@ class TransportManager(QObject):
         elif self.kind == "tcp":
             try:
                 self.sock.sendall(raw)
-            except (BlockingIOError, OSError) as e:
+            except BlockingIOError as e:
                 self.bus.tx_error.emit(f"TCP 发送失败: {e}")
+            except OSError as e:
+                # 对端 RST / 链路掉线：必须翻转连接状态，而不是留下「假连接」
+                self.bus.tx_error.emit(f"TCP 发送失败: {e}")
+                self.disconnect(f"TCP 连接异常: {e}")
         elif self.kind == "ble":
             self.ble_link.send(raw)
 
@@ -518,11 +524,14 @@ class TransportManager(QObject):
                         self.protocol.feed(data)
                     else:
                         # recv 返回空字节：对端已关闭连接
-                        self.disconnect()
-                        self.bus.connection.emit(False, "TCP 对端已关闭")
+                        self.disconnect("TCP 对端已关闭")
                         return
                 except BlockingIOError:
                     pass
+                except OSError as e:
+                    # ConnectionResetError / 网络掉线等异常关闭：同样翻转为已断开
+                    self.disconnect(f"TCP 连接异常: {e}")
+                    return
         except Exception as e:
             self.bus.event.emit("transport_error", {"message": str(e)})
 
@@ -557,6 +566,9 @@ class TransportManager(QObject):
             elif key == "emergency_stop":
                 self.sim["target_rpm"] = 0.0
                 self.sim["motor_pwm"] = 0.0
+                # 闭环状态被 reset 后，目标也必须一并归零，否则航向/自定义环会带着旧目标提前起步
+                self.sim["target_yaw"] = 0.0
+                self.sim["custom_target"] = 0.0
                 self.sim["cmd_vx"] = self.sim["cmd_vy"] = self.sim["cmd_wz"] = 0.0
                 for loop in self.sim_loops.values():
                     loop.reset()

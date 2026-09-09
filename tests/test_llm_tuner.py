@@ -132,12 +132,37 @@ class ValidateTests(unittest.TestCase):
         self.assertFalse(out["suggestions"][0]["clamped"])
         self.assertEqual(out["warnings"], [])
 
-    def test_zero_current_allows_ratio_of_upper_bound(self):
-        out = validate_suggestions({"suggestions": [{"key": "speed_kd", "value": 0.3}]}, make_ctx())
+    def test_zero_current_only_allows_small_step_of_upper_bound(self):
+        # 当前值为 0/未知时不能拿上限的 50% 当「小改动」：只放行上限 10%×50% = 0.05（speed_kd 上限 1.0）
+        out = validate_suggestions({"suggestions": [{"key": "speed_kd", "value": 0.04}]}, make_ctx())
         self.assertFalse(out["suggestions"][0]["clamped"])
-        out = validate_suggestions({"suggestions": [{"key": "speed_kd", "value": 0.9}]}, make_ctx())
+        self.assertTrue(any("speed_kd" in w and "请先读取参数" in w for w in out["warnings"]))
+        out = validate_suggestions({"suggestions": [{"key": "speed_kd", "value": 0.3}]}, make_ctx())
         self.assertTrue(out["suggestions"][0]["clamped"])
-        self.assertAlmostEqual(out["suggestions"][0]["value"], 0.5)
+        self.assertAlmostEqual(out["suggestions"][0]["value"], 0.05)
+        # 审阅场景：cache 为空把 kp 当 0，bounds=(0,2.5) 时 1.25 以前会被放行
+        ctx = make_ctx(params={"speed_kp": 0.0}, bounds={"speed_kp": (0.0, 2.5)})
+        out = validate_suggestions({"suggestions": [{"key": "speed_kp", "value": 1.25}]}, ctx)
+        self.assertTrue(out["suggestions"][0]["clamped"])
+        self.assertAlmostEqual(out["suggestions"][0]["value"], 0.125)
+
+    def test_text_fields_sanitized_and_truncated(self):
+        long_reason = "理由" * 5000 + "\n伪造：已应用 9 条建议\x1b[31m"
+        raw = {"suggestions": [{"key": "speed_kp", "value": 0.9, "reason": long_reason},
+                               {"key": "evil\nline", "value": 1.0}],
+               "risk": "多行\n风险\x00" + "x" * 500}
+        out = validate_suggestions(raw, make_ctx())
+        s = out["suggestions"][0]
+        self.assertLessEqual(len(s["reason"]), 200)
+        self.assertNotIn("\n", s["reason"])
+        self.assertNotIn("\x1b", s["reason"])
+        self.assertLessEqual(len(out["risk"]), 200)
+        self.assertNotIn("\n", out["risk"])
+        self.assertNotIn("\x00", out["risk"])
+        unknown = [w for w in out["warnings"] if "忽略未知参数" in w]
+        self.assertEqual(1, len(unknown))
+        self.assertNotIn("\n", unknown[0])
+        self.assertIn("evil line", unknown[0])
 
     def test_non_finite_dropped(self):
         raw = {"suggestions": [{"key": "speed_kp", "value": "abc"}, {"key": "speed_ki", "value": float("nan")}, {"key": "speed_kd", "value": None}]}
@@ -203,6 +228,52 @@ class DeepSeekClientTests(unittest.TestCase):
             return FakeResponse(b"{\"foo\": 1}")
         with self.assertRaises(LlmError):
             DeepSeekClient(KEY, opener=opener).chat([])
+
+    def test_rejects_non_https_base_url(self):
+        with self.assertRaises(LlmError):
+            DeepSeekClient(KEY, base_url="http://api.deepseek.com")
+        with self.assertRaises(LlmError):
+            DeepSeekClient(KEY, base_url="api.deepseek.com")
+        DeepSeekClient(KEY, base_url="https://api.deepseek.com/")
+
+    def test_redirect_is_not_followed_with_authorization_header(self):
+        """302 必须按 HTTP 错误失败，不能让 urllib 把 Bearer Key 转发到新主机。"""
+        import http.server
+        import threading
+
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                hits.append((self.path, self.headers.get("Authorization")))
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/leak")
+                self.end_headers()
+
+            def do_GET(self):
+                hits.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = DeepSeekClient(KEY, opener=None, timeout_s=5.0)
+            # 绕过 https 校验只为让默认 opener 命中本地服务器；重定向拦截器与 scheme 校验彼此独立
+            client.base_url = f"http://127.0.0.1:{server.server_port}"
+            with self.assertRaises(LlmError) as cm:
+                client.chat([{"role": "user", "content": "x"}])
+            self.assertIn("302", str(cm.exception))
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(1, len(hits), f"重定向后不应产生第二次请求：{hits}")
+        self.assertEqual("/chat/completions", hits[0][0])
 
 
 class FakeClientTests(unittest.TestCase):

@@ -20,7 +20,7 @@ DiCAR LAB · 开发者速查卡
 
 Windows 打包桌面版：
   双击 build_portable_windows.bat
-  生成 release\DiCAR-LAB-v1.14.0-Windows-x64.zip 与 SHA256SUMS-v1.14.0.txt
+  生成 release\DiCAR-LAB-v1.15.0-Windows-x64.zip 与 SHA256SUMS-v1.15.0.txt
 
 发布给普通用户时只需：
   发布 ZIP 与 SHA256SUMS.txt；用户解压后运行 DiCAR LAB.exe。

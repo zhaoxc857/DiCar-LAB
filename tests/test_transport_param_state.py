@@ -72,6 +72,31 @@ class TransportParamStateTests(unittest.TestCase):
         self.assertEqual([], sending, "重置后重新连接不应重发旧的 SET/GET")
         transport.shutdown()
 
+    def test_offline_queued_params_are_flushed_on_connect(self):
+        """离线时 set_param 进缓冲区（UI 提示「已进入参数发送缓冲区」），连接后必须自动下发，不能被 connect_* 内部的 disconnect() 静默丢弃。"""
+        transport = self._make_transport()
+        events = []
+        transport.bus.parameter_sync.connect(events.append)
+        self.assertFalse(transport.connected)
+        transport.set_param("speed_kp", 1.5)
+        self.assertEqual({"speed_kp": 1.5}, transport._param_set_pending)
+        self.assertEqual("queued", events[-1]["state"])
+        transport.connect_sim()
+        transport._poll()
+        self.assertEqual(1.5, transport.sim["params"]["speed_kp"])
+        self.assertEqual(1.5, transport.param_cache["speed_kp"])
+        self.assertEqual({}, transport._param_set_pending)
+        self.assertIn("acked", [e["state"] for e in events])
+        transport.shutdown()
+
+    def test_disconnect_when_not_connected_keeps_queues(self):
+        transport = self._make_transport()
+        transport.set_param("speed_kp", 1.5)
+        transport.disconnect()
+        self.assertEqual({"speed_kp": 1.5}, transport._param_set_pending)
+        self.assertEqual({"speed_kp": 1.5}, transport.param_cache)
+        transport.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

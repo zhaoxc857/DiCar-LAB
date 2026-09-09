@@ -53,9 +53,43 @@ class AITunerPage(QWidget):
         self.out=QPlainTextEdit();self.out.setReadOnly(True);root.addWidget(self.out,1)
         self._refresh_key_label()
         bus.telemetry.connect(self._tel);self.timer=QTimer(self);self.timer.timeout.connect(self._tick);self.timer.start(50)
+        bus.connection.connect(self._on_connection)
         # 扫参状态机
         self.sweep_phase="idle";self.sweep_candidates=[];self.sweep_idx=0;self.sweep_samples=[];self.sweep_results=[];self.sweep_param_key="";self.sweep_original=None;self.sweep_phase_until=0.0;self.sweep_started=0.0
         self.sweep_timer=QTimer(self);self.sweep_timer.setInterval(50);self.sweep_timer.timeout.connect(self._sweep_tick)
+
+    # ---------- 生命周期（主窗口切车型/断开/关窗前调用） ----------
+    def is_busy(self):
+        """阶跃/扫参进行中，或 LLM 请求线程仍在运行。"""
+        return bool(self.running or self.sweep_phase!="idle" or (self._llm_worker is not None and self._llm_worker.isRunning()))
+
+    def dispose(self):
+        """安全收尾：目标归零、恢复扫参原始参数、停止定时器、等待 LLM 线程结束。"""
+        if self.sweep_phase!="idle":
+            self._sweep_stop()
+        if self.running:
+            self._stop()
+        self.timer.stop();self.sweep_timer.stop()
+        self._finish_llm_worker()
+
+    def _finish_llm_worker(self):
+        w=self._llm_worker
+        self._llm_worker=None
+        if w is None:return
+        if w.isRunning():
+            # 页面即将销毁：不再回调 GUI，但必须等线程退出，否则 Qt 会以 fatal 终止进程
+            try:w.done.disconnect(self._on_llm_done);w.failed.disconnect(self._on_llm_failed)
+            except (RuntimeError,TypeError):pass
+            w.wait()
+        w.deleteLater()
+
+    def _on_connection(self,ok,_message):
+        if ok:return
+        # 链路断开：定时器不能再向已断开的 transport 发 command/set_param
+        if self.sweep_phase!="idle":
+            self.sweep_phase="idle";self.sweep_timer.stop();self.sweep_btn.setEnabled(True)
+            self.out.appendPlainText("连接已断开，扫参中止；原始参数未能恢复，重连后请检查。")
+        self.running=False
     def _start(self):
         if self.transport.kind!="sim" and not self.unlock.isChecked():
             QMessageBox.warning(self,"安全确认","实车阶跃会让电机动作。请先架空车辆并勾选安全确认。") ;return
@@ -194,7 +228,7 @@ class AITunerPage(QWidget):
         sm=list(self.samples);m=response_metrics(sm);score=score_speed_metrics(m,self.cfg.get("score_weights"));p=dict(self.transport.param_cache)
         ov=float(m.get("overshoot_pct",0));steady=float(m.get("steady_error",0))
         suggestions=rule_based_suggestions(m)
-        lines=["阶跃分析完成",f"Score: {score:.2f}",f"Rise: {m.get('rise_time_s')} s",f"Overshoot: {ov:.2f}%",f"Settling: {m.get('settling_time_s')} s",f"Steady error: {steady:.2f}",f"RMSE: {float(m.get('rmse',0)):.2f}","","本地调参建议："]+["• "+x for x in suggestions]
+        lines=["阶跃分析完成"]+([f"注意：{m['reason']}，超调/上升/整定未计算"] if m.get("reason") else [])+[f"Score: {score:.2f}",f"Rise: {m.get('rise_time_s')} s",f"Overshoot: {ov:.2f}%",f"Settling: {m.get('settling_time_s')} s",f"Steady error: {steady:.2f}",f"RMSE: {float(m.get('rmse',0)):.2f}","","本地调参建议："]+["• "+x for x in suggestions]
         self.out.setPlainText("\n".join(lines))
         self.last_metrics={**m,"score":score}
         self.store.add("speed_step","速度环阶跃",self.config.get("vehicle",{}).get("display_name",""),parameters=p,metrics=self.last_metrics,samples=sm)
@@ -311,6 +345,12 @@ class AITunerPage(QWidget):
             self.out.appendPlainText("请先做一次阶跃分析，再请求 AI 建议。");return
         if not self._param_keys():
             self.out.appendPlainText("车型 YAML 的 speed_lab.params 未配置参数映射。");return
+        missing=self._missing_params()
+        if missing:
+            # 缓存缺项会被当作 0 交给模型并放宽幅度约束：先回读，拒绝本次请求
+            for k in missing:self.transport.get_param(k)
+            self.out.appendPlainText("参数缓存缺少 "+", ".join(missing)+"，已发出读取请求；请在参数页「读取全部」或稍后再请求 AI 建议。")
+            self.llm_status.setText("请先读取参数");return
         key=self._api_key()
         if not key:
             self.llm_status.setText("未配置 DeepSeek Key，使用本地规则")
@@ -318,10 +358,16 @@ class AITunerPage(QWidget):
             return
         ctx=self._build_context()
         self.llm_status.setText("请求中…");self.llm_btn.setEnabled(False);self.llm_apply.setEnabled(False)
-        self._llm_worker=_LlmWorker(self._make_llm_client(),ctx,key,self)
+        self._finish_llm_worker()
+        # 不挂在页面 parent 下：页面 deleteLater 时线程若仍在跑，Qt 会直接终止进程
+        self._llm_worker=_LlmWorker(self._make_llm_client(),ctx,key)
         self._llm_worker.done.connect(self._on_llm_done)
         self._llm_worker.failed.connect(self._on_llm_failed)
         self._llm_worker.start()
+
+    def _missing_params(self):
+        cache=self.transport.param_cache
+        return [k for k in self._param_keys() if cache.get(k) is None]
 
     def _on_llm_done(self,result):
         self.llm_btn.setEnabled(True)
@@ -351,8 +397,20 @@ class AITunerPage(QWidget):
     def _apply_llm(self):
         suggestions=(self.llm_result or {}).get("suggestions",[])
         if not suggestions:return
-        if self.transport.kind!="sim" and not self.unlock.isChecked():
-            QMessageBox.warning(self,"安全确认","应用 AI 建议会改变实车控制参数。请先架空车辆并勾选安全确认。");return
+        if not self.transport.connected:
+            self.out.appendPlainText("尚未连接车辆，建议未应用。");return
+        # 请求后若切车型/重连/改过参数，建议里的 current 已过期，不得再下发
+        cache=self.transport.param_cache
+        stale=[str(s["key"]) for s in suggestions if cache.get(str(s["key"])) is None or abs(float(cache[str(s["key"])])-float(s["current"]))>1e-9]
+        if stale:
+            self.llm_apply.setEnabled(False)
+            self.out.appendPlainText("参数已变化（"+", ".join(stale)+"），请重新请求 AI 建议。");return
+        if self.transport.kind!="sim":
+            if not self.unlock.isChecked():
+                QMessageBox.warning(self,"安全确认","应用 AI 建议会改变实车控制参数。请先架空车辆并勾选安全确认。");return
+            rows="\n".join(f"{s['key']}: {float(s['current']):g} → {float(s['value']):g}" for s in suggestions)
+            if QMessageBox.question(self,"应用 AI 建议到实车",f"将向实车下发以下参数：\n\n{rows}\n\n确定继续吗？")!=QMessageBox.StandardButton.Yes:
+                return
         applied={str(s["key"]):float(s["value"]) for s in suggestions}
         for k,v in applied.items():
             self.transport.set_param(k,v)

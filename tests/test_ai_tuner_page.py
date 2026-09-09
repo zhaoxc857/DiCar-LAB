@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -152,6 +153,109 @@ class AITunerPageTests(unittest.TestCase):
         self.assertIsNotNone(self.page.last_model)
         self.assertGreater(self.page.last_model["K"], 20.0)
         self.assertLess(self.page.last_model["K"], 40.0)
+
+    # ---------- 生命周期 / 安全 ----------
+    def _recording_transport(self):
+        sent = []
+        self.transport.command = lambda k, v: sent.append(("cmd", k, float(v)))
+        self.transport.set_param = lambda k, v: sent.append(("set", k, float(v)))
+        return sent
+
+    def test_llm_worker_has_no_page_parent_and_dispose_waits_for_it(self):
+        """页面 deleteLater 时 QThread 若以页面为 parent 且仍在运行，Qt 会直接终止进程。"""
+        self.page.settings.setValue("ai/deepseek_api_key", "sk-test1234")
+        release = threading.Event()
+
+        class SlowClient:
+            def suggest(self, ctx):
+                release.wait(5.0)
+                return {"suggestions": [], "warnings": [], "risk": "", "confidence": 0.0}
+
+        self.page._make_llm_client = lambda: SlowClient()
+        self.page._request_llm()
+        worker = self.page._llm_worker
+        self.assertIsNotNone(worker)
+        self.assertIsNone(worker.parent(), "LLM 线程不得挂在页面 parent 下")
+        self.assertTrue(self.page.is_busy())
+        threading.Timer(0.2, release.set).start()
+        t0 = time.monotonic()
+        self.page.dispose()
+        self.assertGreaterEqual(time.monotonic() - t0, 0.15, "dispose 必须等待线程结束")
+        self.assertFalse(worker.isRunning())
+        self.assertIsNone(self.page._llm_worker)
+        self.assertFalse(self.page.is_busy())
+        self.app.processEvents()
+
+    def test_is_busy_and_dispose_zero_target_and_restore_sweep_original(self):
+        sent = self._recording_transport()
+        self.assertFalse(self.page.is_busy())
+        # 阶跃进行中
+        self.page._start()
+        self.assertTrue(self.page.is_busy())
+        self.page.dispose()
+        self.assertEqual(("cmd", "target_rpm", 0.0), sent[-1])
+        self.assertFalse(self.page.running)
+        self.assertFalse(self.page.is_busy())
+        # 扫参进行到第二档：Kp=1.2 已下发、目标非零
+        sent.clear()
+        self.page.timer.start(50)
+        self.page.sweep_values.setText("0.8,1.2")
+        self.page._sweep_start()
+        self.page.sweep_phase = "collect"
+        self.page.sweep_idx = 1
+        self.page._sweep_next_candidate()
+        self.page.sweep_phase = "collect"
+        self.assertTrue(self.page.is_busy())
+        self.page.dispose()
+        self.assertIn(("cmd", "target_rpm", 0.0), sent)
+        self.assertEqual(("set", "speed_kp", 1.0), sent[-1], "必须恢复扫参前的原始参数")
+        self.assertEqual("idle", self.page.sweep_phase)
+        self.assertFalse(self.page.sweep_timer.isActive())
+        self.assertFalse(self.page.is_busy())
+
+    def test_connection_lost_resets_sweep_state(self):
+        self._recording_transport()
+        self.page.sweep_values.setText("0.8,1.2")
+        self.page._sweep_start()
+        self.assertNotEqual("idle", self.page.sweep_phase)
+        self.page.bus.connection.emit(False, "已断开")
+        self.assertEqual("idle", self.page.sweep_phase)
+        self.assertFalse(self.page.sweep_timer.isActive())
+        self.assertFalse(self.page.running)
+        self.assertTrue(self.page.sweep_btn.isEnabled())
+        self.assertIn("扫参中止", self.page.out.toPlainText())
+
+    def test_request_refused_when_param_cache_incomplete(self):
+        """缓存缺项会被当作 0 交给模型：必须先回读并拒绝请求。"""
+        self.page.settings.setValue("ai/deepseek_api_key", "sk-test1234")
+        self._inject({"suggestions": [{"key": "speed_kp", "value": 1.2}]})
+        self.transport.param_cache.clear()
+        gets = []
+        self.transport.get_param = lambda k: gets.append(k)
+        self.page._request_llm()
+        self.assertEqual([], self.clients, "缓存缺项时不得发起 LLM 请求")
+        self.assertEqual(["speed_kp", "speed_ki", "speed_kd"], gets)
+        self.assertIn("请先读取参数", self.page.llm_status.text())
+        self.assertIn("参数缓存缺少 speed_kp, speed_ki, speed_kd", self.page.out.toPlainText())
+
+    def test_apply_refused_when_params_changed_or_disconnected(self):
+        self.page.settings.setValue("ai/deepseek_api_key", "sk-test1234")
+        self._inject({"suggestions": [{"key": "speed_kp", "value": 1.2, "reason": "略增"}], "risk": "低", "confidence": 0.9})
+        self.page._request_llm()
+        self._wait_worker()
+        sent = self._recording_transport()
+        # 请求后参数已变化（切车型/重连/他处修改）
+        self.transport.param_cache["speed_kp"] = 0.7
+        self.page._apply_llm()
+        self.assertEqual([], sent)
+        self.assertFalse(self.page.llm_apply.isEnabled())
+        self.assertIn("参数已变化（speed_kp）", self.page.out.toPlainText())
+        # 未连接
+        self.transport.param_cache["speed_kp"] = 1.0
+        self.transport.connected = False
+        self.page._apply_llm()
+        self.assertEqual([], sent)
+        self.assertIn("尚未连接车辆", self.page.out.toPlainText())
 
 
 if __name__ == "__main__":

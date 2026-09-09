@@ -65,10 +65,26 @@ class ResponseMetricsTests(unittest.TestCase):
         self.assertLess(m["steady_error"], 2.0)
         self.assertGreater(m["steady_error"], 0.5)
 
-    def test_settling_zero_when_always_in_band(self):
-        samples = [{"t": i * 0.01, "target": 100.0, "actual": 100.0} for i in range(50)]
+    def test_tiny_amplitude_reports_reason_instead_of_noise_overshoot(self):
+        # 起点已在目标附近：超调/上升/整定完全由噪声决定，不能算成 100%~1e10%
+        samples = [{"t": i * 0.01, "target": 500.0, "actual": 500.0 + 0.4 * math.sin(i * 12.9898)} for i in range(50)]
         m = response_metrics(samples)
-        self.assertEqual(m["settling_time_s"], 0.0)
+        self.assertEqual(m["reason"], "阶跃幅值过小")
+        self.assertNotIn("overshoot_pct", m)
+        self.assertNotIn("rise_time_s", m)
+        self.assertNotIn("settling_time_s", m)
+        self.assertEqual(m["target"], 500.0)
+        self.assertLess(m["steady_error"], 0.5)
+        self.assertLess(m["rmse"], 0.5)
+        # 评分不会因为噪声超调而爆炸
+        self.assertLess(score_speed_metrics(m), 200.0)
+        # 完全静止在目标上同样只给 reason
+        flat = response_metrics([{"t": i * 0.01, "target": 100.0, "actual": 100.0} for i in range(50)])
+        self.assertEqual(flat["reason"], "阶跃幅值过小")
+        # 幅值略高于阈值（0.1% 目标）时仍正常计算
+        ok = response_metrics(first_order(100.0, tau=0.2))
+        self.assertNotIn("reason", ok)
+        self.assertIn("overshoot_pct", ok)
 
     def test_settling_none_when_last_sample_out_of_band(self):
         samples = first_order(100.0, tau=0.1, duration_s=2.0)
@@ -102,10 +118,11 @@ class ResponseMetricsTests(unittest.TestCase):
         self.assertAlmostEqual(m["rmse"], 1.0)
 
     def test_custom_keys(self):
-        samples = [{"ts": i * 0.01, "target_rpm": 500.0, "actual_rpm": 500.0} for i in range(40)]
+        samples = [{"ts": i * 0.01, "target_rpm": 500.0, "actual_rpm": 500.0 * (1 - math.exp(-i * 0.01 / 0.1))} for i in range(200)]
         m = response_metrics(samples, target_key="target_rpm", actual_key="actual_rpm", time_key="ts")
         self.assertEqual(m["target"], 500.0)
-        self.assertEqual(m["settling_time_s"], 0.0)
+        self.assertAlmostEqual(m["rise_time_s"], 0.1 * math.log(9.0), delta=0.02)
+        self.assertAlmostEqual(m["settling_time_s"], 0.1 * math.log(20.0), delta=0.02)
 
     def test_performance_3000_samples(self):
         samples = second_order(500.0, dt=0.001, duration_s=3.0)

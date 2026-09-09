@@ -48,6 +48,15 @@ class MissionEvaluationTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertIn("样本不足", result["detail"])
 
+    def test_tiny_step_amplitude_is_not_scored(self):
+        # 起点已在目标附近：噪声超调不能算成 ✗ 也不能算成过关
+        mission = MISSIONS[0]
+        samples = [{"t": i * 0.02, "target_rpm": 500.0, "actual_rpm": 500.0 + 0.3 * ((-1) ** i)} for i in range(100)]
+        result = evaluate_mission(mission, samples)
+        self.assertFalse(result["passed"])
+        self.assertEqual(0, result["stars"])
+        self.assertEqual(["阶跃幅值过小，未形成有效阶跃"], result["detail"])
+
     def test_all_missions_have_required_fields(self):
         for mission in MISSIONS:
             for field in ("key", "title", "brief", "param_setup", "step",

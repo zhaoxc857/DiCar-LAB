@@ -3,7 +3,7 @@ DiCAR LAB · 小白用户速查卡
 
 怎么启动：
   1) 打开 https://github.com/zhaoxc857/DiCar-LAB/releases
-  2) 下载 DiCAR-LAB-v1.14.0-Windows-x64.zip
+  2) 下载 DiCAR-LAB-v1.15.0-Windows-x64.zip
   3) 完整解压后双击 DiCAR LAB.exe
   桌面版已包含运行环境，不用安装 Python，也不用运行安装器。
 

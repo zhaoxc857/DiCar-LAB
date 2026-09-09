@@ -5,12 +5,17 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
 MAX_HISTORY = 8
+MAX_TEXT_LEN = 200
+ZERO_CURRENT_STEP_RATIO = 0.1   # 当前值为 0/未知时，单次改动基准改为范围上限的 10%（再乘 50%）
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 METRIC_LEGEND = (
     "overshoot_pct=超调百分比, rise_time_s=上升时间(秒), "
     "settling_time_s=进入±5%误差带的时间(秒), steady_error=稳态误差, "
@@ -135,6 +140,11 @@ def _finite(value) -> float | None:
     return v if math.isfinite(v) else None
 
 
+def clean_text(value, limit: int = MAX_TEXT_LEN) -> str:
+    """模型输出的自由文本进 UI/档案前：去控制字符（含换行）并截断。"""
+    return _CONTROL_CHARS.sub(" ", str(value or ""))[:limit]
+
+
 def validate_suggestions(raw: dict, ctx: TuningContext, max_change_ratio: float = 0.5) -> dict:
     warnings = []
     picked = {}
@@ -142,7 +152,7 @@ def validate_suggestions(raw: dict, ctx: TuningContext, max_change_ratio: float 
         if not isinstance(item, dict):
             warnings.append("忽略非对象建议项")
             continue
-        key = str(item.get("key", ""))
+        key = clean_text(item.get("key", ""))
         if key not in ctx.params:
             warnings.append(f"忽略未知参数 {key or '(空)'}")
             continue
@@ -150,13 +160,18 @@ def validate_suggestions(raw: dict, ctx: TuningContext, max_change_ratio: float 
         if value is None:
             warnings.append(f"忽略 {key}：数值无效")
             continue
-        picked[key] = (value, str(item.get("reason", "")))
+        picked[key] = (value, clean_text(item.get("reason", "")))
     suggestions = []
     for key, (value, reason) in picked.items():
         cur = ctx.params[key]
         lo, hi = ctx.bounds.get(key, _default_bound(cur))
         clamped = False
-        limit = max_change_ratio * (abs(cur) if abs(cur) > 1e-6 else abs(hi))
+        if abs(cur) > 1e-6:
+            limit = max_change_ratio * abs(cur)
+        else:
+            # 当前值未知/为 0 时不能拿上限的 50% 当「小改动」：只允许上限 10% 的一小步，并提示人工确认
+            limit = max_change_ratio * ZERO_CURRENT_STEP_RATIO * abs(hi)
+            warnings.append(f"{key} 当前值为 0 或未读取，建议仅作参考，请先读取参数再应用")
         low_change, high_change = cur - limit, cur + limit
         if value < low_change or value > high_change:
             value = min(max(value, low_change), high_change)
@@ -172,9 +187,16 @@ def validate_suggestions(raw: dict, ctx: TuningContext, max_change_ratio: float 
     return {
         "suggestions": suggestions,
         "warnings": warnings,
-        "risk": str((raw or {}).get("risk", "")),
+        "risk": clean_text((raw or {}).get("risk", "")),
         "confidence": confidence,
     }
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """任何 3xx 都按错误处理：urllib 默认会把 Authorization 头转发到重定向目标（含跨主机/降级 http）。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"拒绝跟随重定向 ({msg})", headers, fp)
 
 
 class DeepSeekClient:
@@ -182,9 +204,11 @@ class DeepSeekClient:
                  timeout_s: float = 30.0, opener=None):
         self.api_key = str(api_key or "")
         self.base_url = str(base_url).rstrip("/")
+        if urllib.parse.urlsplit(self.base_url).scheme != "https":
+            raise LlmError("base_url 必须使用 https")
         self.model = model
         self.timeout_s = float(timeout_s)
-        self.opener = opener or urllib.request.urlopen
+        self.opener = opener or urllib.request.build_opener(_NoRedirect()).open
 
     def chat(self, messages: list) -> str:
         if not self.api_key:
