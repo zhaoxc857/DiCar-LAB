@@ -10,8 +10,9 @@ try:
 except Exception:
     serial = None
 
-from core.angle import angle_error_deg, wrap_deg
+from core.angle import wrap_deg
 from core.ble_transport import BleLink, scan_ble_devices
+from core.sim_plant import CustomLoop, HeadingLoop, SpeedLoop
 
 
 class SerialWorker(QObject):
@@ -145,6 +146,8 @@ class TransportManager(QObject):
         self.sim_timer.timeout.connect(self._sim_tick)
         self.sim_dt = 0.02
         self.sim = self._new_sim_state()
+        self.sim_plant_config = {}
+        self.sim_loops = self._new_sim_loops()
         self._last_sim_tel = 0.0
         self.param_cache = {}
         self._param_seq = 0
@@ -159,8 +162,27 @@ class TransportManager(QObject):
         self.bus.ack.connect(self._cache_ack)
         self.bus.ack_detail.connect(self._handle_ack_detail)
 
+    def _new_sim_loops(self):
+        cfg = self.sim_plant_config or {}
+        return {
+            "speed": SpeedLoop(cfg.get("speed"), self.sim_dt),
+            "heading": HeadingLoop(cfg.get("heading"), self.sim_dt),
+            "custom": CustomLoop(cfg.get("custom"), self.sim_dt),
+        }
+
+    def _sync_sim_gains(self):
+        p = self.sim["params"]
+        loops = self.sim_loops
+        loops["speed"].set_gains(p["speed_kp"], p["speed_ki"], p["speed_kd"])
+        loops["heading"].set_gains(
+            (p["heading_kp"], p["heading_ki"], p["heading_kd"]),
+            (p["yaw_rate_kp"], p["yaw_rate_ki"], p["yaw_rate_kd"]),
+        )
+        loops["custom"].set_gains(p["custom_kp"], p["custom_ki"], p["custom_kd"])
+
     def _new_sim_state(self):
         return {
+            "t": 0.0,
             "target_rpm": 0.0,
             "actual_rpm": 0.0,
             "speed": 0.0,
@@ -208,6 +230,8 @@ class TransportManager(QObject):
         self.kind = "sim"
         self.connected = True
         self.sim = self._new_sim_state()
+        self.sim_loops = self._new_sim_loops()
+        self._sync_sim_gains()
         self.sim_timer.start(int(self.sim_dt * 1000))
         self.bus.connection.emit(True, "仿真车已连接")
         self._service_param_queue()
@@ -512,6 +536,7 @@ class TransportManager(QObject):
         value = obj.get("value")
         if typ == "SET":
             self.sim["params"][key] = float(value)
+            self._sync_sim_gains()
             self._emit_sim_obj({"type": "ACK", "key": key, "value": float(value), "seq": obj.get("seq"), "ok": True})
         elif typ == "GET":
             val = self.sim["params"].get(key, 0.0)
@@ -533,6 +558,8 @@ class TransportManager(QObject):
                 self.sim["target_rpm"] = 0.0
                 self.sim["motor_pwm"] = 0.0
                 self.sim["cmd_vx"] = self.sim["cmd_vy"] = self.sim["cmd_wz"] = 0.0
+                for loop in self.sim_loops.values():
+                    loop.reset()
             elif key.endswith("motor"):
                 self.sim["motor_pwm"] = float(value)
             self._emit_sim_obj({"type": "ACK", "key": key, "value": value})
@@ -541,36 +568,31 @@ class TransportManager(QObject):
         s = self.sim
         p = s["params"]
         dt = self.sim_dt
+        loops = self.sim_loops
+        s["t"] += dt
 
-        speed_err = s["target_rpm"] - s["actual_rpm"]
-        s["speed_i"] = max(-5000, min(5000, s["speed_i"] + speed_err * dt))
-        drive = p.get("speed_kp", 0.8) * speed_err + p.get("speed_ki", 0.0) * s["speed_i"]
-        s["motor_pwm"] = max(-100.0, min(100.0, drive / 8.0))
-        tau = max(0.06, 0.35 / max(0.2, p.get("speed_kp", 0.8)))
-        s["actual_rpm"] += (s["target_rpm"] - s["actual_rpm"]) * dt / tau
-        s["actual_rpm"] += math.sin(time.monotonic() * 7.0) * 0.18
+        sp = loops["speed"].step(s["target_rpm"], None, dt)
+        speed_err = sp["speed_error"]
+        s["actual_rpm"] = sp["actual_rpm"]
+        s["motor_pwm"] = sp["motor_pwm"]
+        s["speed_i"] = sp["speed_i"]
         s["speed"] = s["actual_rpm"] * 0.0032
 
-        e_yaw = angle_error_deg(s["target_yaw"], s["yaw"])
-        s["yaw_i"] = max(-100, min(100, s["yaw_i"] + e_yaw * dt))
-        rate_cmd = p.get("heading_kp", 2.4) * e_yaw + p.get("heading_ki", 0.0) * s["yaw_i"]
         speed_factor = 1.0 + max(0.0, abs(s["speed"]) - 1.0) * 0.16
-        s["target_yaw_rate"] = max(-180, min(180, rate_cmd / speed_factor))
+        hd = loops["heading"].step(s["target_yaw"], None, dt, speed_factor)
+        e_yaw = hd["yaw_error"]
+        s["target_yaw_rate"] = hd["target_yaw_rate"]
+        s["steering_output"] = hd["steering_output"]
+        s["gyro_z"] = hd["gyro_z"]
+        s["yaw"] = hd["yaw"]
+        s["yaw_i"] = hd["yaw_i"]
+        s["rate_i"] = hd["rate_i"]
 
-        rate_err = s["target_yaw_rate"] - s["gyro_z"]
-        s["rate_i"] = max(-300, min(300, s["rate_i"] + rate_err * dt))
-        steering = p.get("yaw_rate_kp", 0.85) * rate_err + p.get("yaw_rate_ki", 0.06) * s["rate_i"]
-        s["steering_output"] = max(-100, min(100, steering))
-        rate_tau = max(0.04, 0.24 / max(0.2, p.get("yaw_rate_kp", 0.85)))
-        desired_rate = s["target_yaw_rate"] + 0.10 * s["steering_output"]
-        s["gyro_z"] += (desired_rate - s["gyro_z"]) * dt / rate_tau
-        s["yaw"] = wrap_deg(s["yaw"] + s["gyro_z"] * dt)
-
-        custom_err = s["custom_target"] - s["custom_feedback"]
-        s["custom_i"] = max(-10000, min(10000, s["custom_i"] + custom_err * dt))
-        s["custom_output"] = max(-100.0, min(100.0, p.get("custom_kp", 1.2) * custom_err + p.get("custom_ki", 0.08) * s["custom_i"]))
-        custom_tau = max(0.05, 0.5 / max(0.2, abs(p.get("custom_kp", 1.2))))
-        s["custom_feedback"] += (s["custom_target"] - s["custom_feedback"]) * dt / custom_tau
+        cu = loops["custom"].step(s["custom_target"], None, dt)
+        custom_err = cu["custom_error"]
+        s["custom_output"] = cu["custom_output"]
+        s["custom_feedback"] = cu["custom_feedback"]
+        s["custom_i"] = cu["custom_i"]
 
         s["left_rpm"] = s["actual_rpm"] - s["steering_output"] * 0.55
         s["right_rpm"] = s["actual_rpm"] + s["steering_output"] * 0.55
@@ -588,7 +610,7 @@ class TransportManager(QObject):
         lap_trigger = 1 if s["track_progress"] < prev_progress else 0
         if lap_trigger: s["lap_index"] += 1
         curvature = _virtual_track_curvature(s["track_progress"])
-        tracking_error = 0.012 * math.sin(time.monotonic()*2.3) + 0.0008*abs(s["steering_output"])
+        tracking_error = 0.012 * math.sin(s["t"] * 2.3) + 0.0008 * abs(s["steering_output"])
 
         # 麦克纳姆轮全向底盘：cmd_* 目标一阶跟随出实际 Vx/Vy/Wz，再逆运动学到四轮。
         for axis, tau in (("vx", 0.18), ("vy", 0.18), ("wz", 0.14)):

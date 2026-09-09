@@ -31,7 +31,8 @@ MISSIONS = [
         "sample_key": "actual_rpm",
         "target_key": "target_rpm",
         "rules": [("overshoot_pct", 15.0), ("steady_error", 3.0)],
-        "stars": [("overshoot_pct", 8.0), ("steady_error", 1.5)],
+        "stars": [("overshoot_pct", 4.0), ("steady_error", 1.0)],
+        "reference_solution": {"speed_kp": 0.6, "speed_ki": 0.10, "speed_kd": 0.01},
     },
     {
         "key": "speed_response",
@@ -44,7 +45,8 @@ MISSIONS = [
         "sample_key": "actual_rpm",
         "target_key": "target_rpm",
         "rules": [("rise_time_s", 0.8), ("overshoot_pct", 25.0)],
-        "stars": [("rise_time_s", 0.45), ("overshoot_pct", 12.0)],
+        "stars": [("rise_time_s", 0.3), ("overshoot_pct", 6.0)],
+        "reference_solution": {"speed_kp": 1.0, "speed_ki": 0.10, "speed_kd": 0.0},
     },
     {
         "key": "heading_settle",
@@ -57,7 +59,8 @@ MISSIONS = [
         "sample_key": "yaw",
         "target_key": "target_yaw",
         "rules": [("settling_time_s", 2.5), ("steady_error", 5.0)],
-        "stars": [("settling_time_s", 1.5), ("steady_error", 2.0)],
+        "stars": [("settling_time_s", 1.3), ("steady_error", 2.0)],
+        "reference_solution": {"heading_kp": 2.4, "heading_ki": 0.0, "heading_kd": 0.12},
     },
 ]
 

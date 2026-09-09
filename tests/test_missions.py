@@ -31,7 +31,7 @@ def step_response(final, overshoot_pct=0.0, dt=0.02, duration_s=4.0,
 class MissionEvaluationTests(unittest.TestCase):
     def test_clean_response_passes_overshoot_mission_with_stars(self):
         mission = MISSIONS[0]
-        samples = step_response(500.0, overshoot_pct=5.0)
+        samples = step_response(500.0, overshoot_pct=3.0)
         result = evaluate_mission(mission, samples)
         self.assertTrue(result["passed"])
         self.assertEqual(2, result["stars"])
@@ -51,8 +51,10 @@ class MissionEvaluationTests(unittest.TestCase):
     def test_all_missions_have_required_fields(self):
         for mission in MISSIONS:
             for field in ("key", "title", "brief", "param_setup", "step",
-                          "collect_s", "sample_key", "target_key", "rules", "stars"):
+                          "collect_s", "sample_key", "target_key", "rules", "stars",
+                          "reference_solution"):
                 self.assertIn(field, mission, mission.get("key"))
+            self.assertEqual(set(mission["param_setup"]), set(mission["reference_solution"]))
 
 
 if __name__ == "__main__":

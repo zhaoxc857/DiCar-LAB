@@ -76,6 +76,8 @@ class MissionsPage(QWidget):
                 self, "仿真闯关", "本关卡只对『仿真』连接开放。\n请先在顶部选择仿真并点击连接。")
             return
         self.mission = mission
+        # 闭环仿真有惯性与积分记忆，上一关的残余转速/航向会扭曲本关判分：先急停复位
+        self.transport.command("emergency_stop", 1)
         self._restores = {
             key: self.transport.param_cache.get(key)
             for key in mission["param_setup"]

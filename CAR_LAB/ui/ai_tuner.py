@@ -102,7 +102,7 @@ class AITunerPage(QWidget):
         base=self.sweep_samples[0]["t"] if self.sweep_samples else 0.0
         samples=[{"t":s["t"]-base,"target":s["target"],"actual":s["actual"]} for s in self.sweep_samples]
         m=response_metrics(samples)
-        score=score_speed_metrics(m)
+        score=score_speed_metrics(m,self.cfg.get("score_weights"))
         value=self.sweep_candidates[self.sweep_idx]
         result={"value":value,"score":score,**m}
         self.sweep_results.append(result)
@@ -158,7 +158,7 @@ class AITunerPage(QWidget):
     def _tick(self):
         if not self.running or time.monotonic()-self.started<self.seconds.value():return
         self.running=False; self.transport.command(self.cfg.get("target_command_key","target_rpm"),0.0)
-        sm=list(self.samples);m=response_metrics(sm);score=score_speed_metrics(m);p=dict(self.transport.param_cache)
+        sm=list(self.samples);m=response_metrics(sm);score=score_speed_metrics(m,self.cfg.get("score_weights"));p=dict(self.transport.param_cache)
         suggestions=[]
         ov=float(m.get("overshoot_pct",0));rise=m.get("rise_time_s");steady=float(m.get("steady_error",0));cross=int(m.get("target_crossings",0))
         if rise is not None and rise>1.0 and ov<8:suggestions.append("响应偏慢且超调不大：可以小幅增加 Kp（例如 +5%~10%）后复测。")
