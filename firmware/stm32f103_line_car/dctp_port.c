@@ -12,6 +12,7 @@
 #define TX_BUFFER_SIZE 320u
 #define CORE_TELEMETRY_PERIOD_MS 250u
 #define DETAIL_TELEMETRY_PERIOD_MS 1000u
+#define COMPACT_LEASE_MS 15000u
 
 extern UART_HandleTypeDef huart1;
 
@@ -20,6 +21,10 @@ typedef struct {
     dctp_telemetry_t telemetry;
     uint32_t core_tick;
     uint32_t detail_tick;
+    uint32_t sequence;
+    uint32_t hello_tick;
+    bool timestamped;
+    bool compact;
     /* 通信 watchdog（P1-4）：最近一次收到可识别控制/查询报文的时间
      * （dctp_port_poll 的 now_ms 时间轴）。上位机静默超过
      * DCTP_COMMAND_TIMEOUT_MS 后 poll 会把 tuning.enabled 复位。 */
@@ -228,6 +233,28 @@ static void send_ack(const char *key, float value, uint32_t sequence,
     }
 }
 
+static void handle_hello(const char *line)
+{
+    char version[8];
+    char reply[TX_BUFFER_SIZE];
+    const char *compact = json_value(line, "\"compact\"");
+    if (!json_string(line, "\"version\"", version, sizeof version) ||
+        (strcmp(version, "1.4") != 0)) {
+        return;
+    }
+    context.hello_tick = current_now_ms;
+    context.timestamped = true;
+    context.compact = (compact != NULL) && (strncmp(compact, "true", 4u) == 0);
+    /* Parameter triples are [min, max, factory default]. No control lease here. */
+    (void)snprintf(reply, sizeof reply,
+                   "{\"type\":\"HELLO\",\"version\":\"1.4\","
+                   "\"vehicle\":\"stm32f103_line_car\",\"firmware\":\"" DCTP_PORT_VERSION "\","
+                   "\"compact\":%s,\"parameters\":{\"control_enabled\":[0,1,0],"
+                   "\"base_pwm\":[0,60,20],\"line_kp\":[0,20,4],\"line_kd\":[0,20,2]}}\n",
+                   context.compact ? "true" : "false");
+    queue_tx(reply, true);
+}
+
 static void process_line(const char *line)
 {
     char type[8];
@@ -237,8 +264,14 @@ static void process_line(const char *line)
     bool has_sequence;
     bool ok;
 
-    if (!json_string(line, "\"type\"", type, sizeof type) ||
-        !json_string(line, "\"key\"", key, sizeof key)) {
+    if (!json_string(line, "\"type\"", type, sizeof type)) {
+        return;
+    }
+    if (strcmp(type, "HELLO") == 0) {
+        handle_hello(line);
+        return;
+    }
+    if (!json_string(line, "\"key\"", key, sizeof key)) {
         return;
     }
     has_sequence = json_u32(line, "\"seq\"", &sequence);
@@ -294,19 +327,41 @@ static void feed_rx_byte(uint8_t byte)
     }
 }
 
+static void telemetry_metadata(char *out, size_t size)
+{
+    out[0] = '\0';
+    if (context.timestamped) {
+        (void)snprintf(out, size, "\"ts\":%lu,\"n\":%lu,",
+                       (unsigned long)current_now_ms, (unsigned long)context.sequence++);
+    }
+}
+
 static void send_core_telemetry(void)
 {
     char line[TX_BUFFER_SIZE];
+    char metadata[40];
     const dctp_telemetry_t *t = &context.telemetry;
-    const int length = snprintf(
-        line, sizeof line,
-        "{\"type\":\"TEL\",\"data\":{"
-        "\"line_error\":%.3f,\"line_bits\":%u,"
-        "\"left_cps\":%ld,\"right_cps\":%ld,"
-        "\"left_pwm\":%.2f,\"right_pwm\":%.2f}}\n",
-        (double)t->line_error, (unsigned int)t->line_bits,
-        (long)t->encoder_left_cps, (long)t->encoder_right_cps,
-        (double)t->motor_left_pwm, (double)t->motor_right_pwm);
+    int length;
+    telemetry_metadata(metadata, sizeof metadata);
+    if (context.compact) {
+        length = snprintf(
+            line, sizeof line,
+            "{\"type\":\"TEL\",%s\"line1\":[%.3f,%u,%ld,%ld,%.2f,%.2f,%ld,%ld]}\n",
+            metadata, (double)t->line_error, (unsigned int)t->line_bits,
+            (long)t->encoder_left_cps, (long)t->encoder_right_cps,
+            (double)t->motor_left_pwm, (double)t->motor_right_pwm,
+            (long)t->encoder_left_count, (long)t->encoder_right_count);
+    } else {
+        length = snprintf(
+            line, sizeof line,
+            "{\"type\":\"TEL\",%s\"data\":{"
+            "\"line_error\":%.3f,\"line_bits\":%u,"
+            "\"left_cps\":%ld,\"right_cps\":%ld,"
+            "\"left_pwm\":%.2f,\"right_pwm\":%.2f}}\n",
+            metadata, (double)t->line_error, (unsigned int)t->line_bits,
+            (long)t->encoder_left_cps, (long)t->encoder_right_cps,
+            (double)t->motor_left_pwm, (double)t->motor_right_pwm);
+    }
 
     if ((length > 0) && ((size_t)length < sizeof line)) {
         queue_tx(line, false);
@@ -316,14 +371,17 @@ static void send_core_telemetry(void)
 static void send_detail_telemetry(void)
 {
     char line[TX_BUFFER_SIZE];
+    char metadata[40];
     const dctp_telemetry_t *t = &context.telemetry;
-    const int length = snprintf(
+    int length;
+    telemetry_metadata(metadata, sizeof metadata);
+    length = snprintf(
         line, sizeof line,
-        "{\"type\":\"TEL\",\"data\":{"
+        "{\"type\":\"TEL\",%s\"data\":{"
         "\"line_0\":%u,\"line_1\":%u,\"line_2\":%u,\"line_3\":%u,"
         "\"line_4\":%u,\"line_5\":%u,\"line_6\":%u,\"line_7\":%u,"
         "\"left_count\":%ld,\"right_count\":%ld}}\n",
-        (unsigned int)((t->line_bits >> 0u) & 1u),
+        metadata, (unsigned int)((t->line_bits >> 0u) & 1u),
         (unsigned int)((t->line_bits >> 1u) & 1u),
         (unsigned int)((t->line_bits >> 2u) & 1u),
         (unsigned int)((t->line_bits >> 3u) & 1u),
@@ -375,7 +433,12 @@ void dctp_port_poll(uint32_t now_ms)
     }
 
     tx_service();
-    if ((uint32_t)(now_ms - context.detail_tick) >=
+    /* Fall back to full JSON when a legacy desktop takes over a live MCU. */
+    if (context.compact && (uint32_t)(now_ms - context.hello_tick) >= COMPACT_LEASE_MS) {
+        context.compact = false;
+        context.timestamped = false;
+    }
+    if (!context.compact && (uint32_t)(now_ms - context.detail_tick) >=
         DETAIL_TELEMETRY_PERIOD_MS) {
         context.detail_tick = now_ms;
         send_detail_telemetry();

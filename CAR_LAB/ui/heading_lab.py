@@ -82,7 +82,7 @@ class HeadingLab(QWidget):
         if len(self.marker)>20:
             o=self.marker.pop(0); self.p_yaw.removeItem(o)
     def _tel(self,d):
-        self.last=d; now=time.monotonic(); self.t.append(now-self.t0)
+        self.last=d; now=self.bus.sample_time(); self.t.append(now-self.t0)
         c=self.cfg
         ty=float(d.get(c.get("target_yaw_key","target_yaw"),0)); yaw=float(d.get(c.get("yaw_key","yaw"),0))
         ye=float(d.get(c.get("yaw_error_key","yaw_error"),angle_error_deg(ty,yaw)))

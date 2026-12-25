@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QLineEdit, QGroupBox, QDoubleSpinBox, QSpinBox,
-    QComboBox, QFrame, QSplitter, QHeaderView
+    QComboBox, QFrame, QGridLayout, QSplitter, QHeaderView
 )
 
 from core.corner_analyzer import CornerAnalyzer
@@ -17,6 +17,7 @@ import ui.theme as theme
 class TrackLab(QWidget):
     def __init__(self, bus, config):
         super().__init__()
+        self.bus = bus
         self.cfg = config.get("track_analysis", {})
         self.running = False
         self.lap_start = None
@@ -92,22 +93,23 @@ class TrackLab(QWidget):
         row.addStretch(1)
         hint = QLabel("自动计圈：MCU 的 lap_trigger 产生 0→1 脉冲")
         hint.setObjectName("muted")
+        hint.setWordWrap(True)
         row.addWidget(hint)
         return box
 
     def _build_corner_settings(self):
         group = QGroupBox("弯道识别 · 滞回 + 持续时间确认，避免抖动重复计数")
-        row = QHBoxLayout(group)
-        row.addWidget(QLabel("检测源"))
+        grid = QGridLayout(group)
+        grid.addWidget(QLabel("检测源"), 0, 0)
         self.source_combo = QComboBox()
-        self.source_combo.addItem("角速度 gyro_z", "yaw_rate")
-        self.source_combo.addItem("赛道曲率 curvature", "curvature")
+        self.source_combo.addItem("角速度", "yaw_rate")
+        self.source_combo.addItem("赛道曲率", "curvature")
         self.source_combo.addItem("自动", "auto")
         self.source_combo.currentIndexChanged.connect(self._source_changed)
-        row.addWidget(self.source_combo)
+        grid.addWidget(self.source_combo, 0, 1)
 
         self.threshold_label = QLabel("阈值")
-        row.addWidget(self.threshold_label)
+        grid.addWidget(self.threshold_label, 1, 0)
         self.enter_threshold = QDoubleSpinBox()
         self.enter_threshold.setRange(0.0001, 1000.0)
         self.enter_threshold.setDecimals(4)
@@ -116,26 +118,27 @@ class TrackLab(QWidget):
         self.exit_threshold.setRange(0.0, 1000.0)
         self.exit_threshold.setDecimals(4)
         self.exit_threshold.setSingleStep(1.0)
-        row.addWidget(QLabel("入弯"))
-        row.addWidget(self.enter_threshold)
-        row.addWidget(QLabel("出弯"))
-        row.addWidget(self.exit_threshold)
+        grid.addWidget(QLabel("入弯阈值"), 0, 2)
+        grid.addWidget(self.enter_threshold, 0, 3)
+        grid.addWidget(QLabel("出弯阈值"), 0, 4)
+        grid.addWidget(self.exit_threshold, 0, 5)
 
-        row.addWidget(QLabel("入弯确认"))
+        grid.addWidget(QLabel("入弯确认"), 1, 2)
         self.enter_hold = QSpinBox()
         self.enter_hold.setRange(0, 2000)
         self.enter_hold.setSuffix(" ms")
-        row.addWidget(self.enter_hold)
-        row.addWidget(QLabel("出弯确认"))
+        grid.addWidget(self.enter_hold, 1, 3)
+        grid.addWidget(QLabel("出弯确认"), 1, 4)
         self.exit_hold = QSpinBox()
         self.exit_hold.setRange(0, 3000)
         self.exit_hold.setSuffix(" ms")
-        row.addWidget(self.exit_hold)
+        grid.addWidget(self.exit_hold, 1, 5)
 
         self.apply_corner_btn = QPushButton("应用识别参数")
         self.apply_corner_btn.clicked.connect(self._apply_corner_settings)
-        row.addWidget(self.apply_corner_btn)
-        row.addStretch(1)
+        grid.addWidget(self.apply_corner_btn, 1, 1)
+        for column in (1, 3, 5):
+            grid.setColumnStretch(column, 1)
         return group
 
     def _count_card(self, title):
@@ -154,7 +157,6 @@ class TrackLab(QWidget):
         self.current_corner_label = self._count_card("当前状态")
         self.current_corner_label.val.setText("直线")
         row.addWidget(self.current_corner_label)
-        row.addStretch(1)
         return row
 
     def _build_map_panel(self):
@@ -162,7 +164,9 @@ class TrackLab(QWidget):
         box.setObjectName("panel")
         lay = QVBoxLayout(box)
         row = QHBoxLayout()
-        title = QLabel("轨迹重建（航位推算：speed + gyro_z 积分，会漂移，比例可校准）")
+        title = QLabel("轨迹重建 · 航位推算可能漂移")
+        title.setWordWrap(True)
+        title.setToolTip("由车速和横摆角速度积分得到。可校准比例，已绘制的轨迹保留原比例。")
         title.setObjectName("panelTitle")
         row.addWidget(title)
         row.addWidget(QLabel("比例"))
@@ -235,11 +239,12 @@ class TrackLab(QWidget):
         box.setObjectName("panel")
         lay = QVBoxLayout(box)
         row = QHBoxLayout()
-        title = QLabel("Corner Analyzer · 每个弯道事件")
+        title = QLabel("弯道事件")
         title.setObjectName("panelTitle")
         row.addWidget(title)
         row.addStretch(1)
         note = QLabel("S 弯方向反转也会分成两个弯道事件")
+        note.setWordWrap(True)
         note.setObjectName("muted")
         row.addWidget(note)
         lay.addLayout(row)
@@ -346,7 +351,7 @@ class TrackLab(QWidget):
     def _finish_lap(self):
         if not self.running or self.lap_start is None:
             return
-        now = time.monotonic()
+        now = self.bus.sample_time()
         lap_time = now - self.lap_start
         self.lap_start = now
         if not self.samples:
@@ -429,7 +434,7 @@ class TrackLab(QWidget):
     def _tel(self, data):
         if not self.running:
             return
-        now = time.monotonic()
+        now = self.bus.sample_time()
         sample_time = now - self.session_start if self.session_start is not None else 0.0
         sample = dict(data)
         sample["t"] = sample_time

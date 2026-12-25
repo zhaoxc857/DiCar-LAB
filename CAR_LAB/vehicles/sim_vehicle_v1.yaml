@@ -114,6 +114,24 @@ parameters:
 - key: custom_kd
   label: 自定义环 Kd
   default: 0.0
+- key: left_motor_kp
+  label: 左电机 Kp
+  default: 1.0
+- key: left_motor_ki
+  label: 左电机 Ki
+  default: 0.1
+- key: left_motor_kd
+  label: 左电机 Kd
+  default: 0.0
+- key: right_motor_kp
+  label: 右电机 Kp
+  default: 1.0
+- key: right_motor_ki
+  label: 右电机 Ki
+  default: 0.1
+- key: right_motor_kd
+  label: 右电机 Kd
+  default: 0.0
 chassis_debug:
   motors:
   - key: left_motor

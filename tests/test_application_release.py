@@ -14,11 +14,9 @@ class ApplicationReleaseTests(unittest.TestCase):
         sys.path.insert(0, str(APP))
         from core.version import DISPLAY_VERSION
 
-        self.assertEqual("DiCAR LAB v1.15.0", DISPLAY_VERSION)
-        self.assertEqual(
-            DISPLAY_VERSION,
-            (ROOT / "VERSION.txt").read_text(encoding="utf-8").strip(),
-        )
+        self.assertEqual("DiCAR LAB v1.17.0", DISPLAY_VERSION)
+        for folder in (ROOT, APP):
+            self.assertEqual(DISPLAY_VERSION, (folder / "VERSION.txt").read_text(encoding="utf-8").strip())
 
     def test_offscreen_smoke_mode_constructs_and_exits(self):
         env = os.environ.copy()

@@ -1,4 +1,5 @@
 import os
+import json
 import socket
 import sys
 import threading
@@ -72,6 +73,11 @@ class TcpTransportTests(unittest.TestCase):
             transport.connect_tcp("127.0.0.1", server.port)
             self.assertTrue(server.accepted.wait(5.0))
             self.assertTrue(transport.connected)
+            # Drain discovery before FIN. Closing with unread data triggers RST on Windows.
+            server.conn.settimeout(2)
+            with server.conn.makefile("rb") as incoming:
+                self.assertEqual({"type": "HELLO", "version": "1.4", "compact": False},
+                                 json.loads(incoming.readline()))
             server.close_client()
             deadline = time.monotonic() + 3.0
             while transport.connected and time.monotonic() < deadline:

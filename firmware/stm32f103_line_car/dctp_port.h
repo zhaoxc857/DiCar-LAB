@@ -7,7 +7,7 @@
 /* Firmware version reported to the host on CMD fw_version as
  * {"type":"NOTE","data":"fw_version=<DCTP_PORT_VERSION>"}; bump on
  * protocol/behaviour changes so the PC firmware library can tag builds. */
-#define DCTP_PORT_VERSION "1.1.0"
+#define DCTP_PORT_VERSION "1.2.0"
 
 /* 通信 watchdog：tuning 使能后，若上位机静默超过该时长（没有任何
  * GET/SET/CMD 报文续租），自动关闭 tuning.enabled 归零输出门控。

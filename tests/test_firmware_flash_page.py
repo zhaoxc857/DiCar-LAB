@@ -30,6 +30,9 @@ class FirmwareFlashPageTests(unittest.TestCase):
         self.assertEqual("烧录后端尚未配置", page.reason_label.text())
         self.assertIn("STM32 巡线车", page.target_label.text())
         self.assertTrue(page.single_mode.isChecked())
+        page._start_flash()
+        self.assertEqual(FlashState.UNAVAILABLE, page.state.state)
+        self.assertIsNone(page.process)
 
     def test_tools_navigation_exposes_firmware_page_last(self):
         group, pages = PAGE_DEFS[-1]
@@ -102,15 +105,15 @@ class FirmwareFlashPageTests(unittest.TestCase):
         )
         import tempfile
 
-        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as handle:
-            handle.write(b"\xff" * (128 * 1024 + 1))
-            oversized = handle.name
-        page.firmware_path.setText(oversized)
-        page.port_edit.setText("COM9")
-        page._start_flash()
-        self.assertIn("128KB", page.reason_label.text())
-        self.assertEqual(FlashState.IDLE, page.state.state)
-        self.assertIsNone(page.worker)
+        with tempfile.TemporaryDirectory() as tmp:
+            oversized = Path(tmp) / "oversized.bin"
+            oversized.write_bytes(b"\xff" * (128 * 1024 + 1))
+            page.firmware_path.setText(str(oversized))
+            page.port_edit.setText("COM9")
+            page._start_flash()
+            self.assertIn("128KB", page.reason_label.text())
+            self.assertEqual(FlashState.IDLE, page.state.state)
+            self.assertIsNone(page.worker)
 
 
 class FirmwareMspm0ValidationTests(unittest.TestCase):

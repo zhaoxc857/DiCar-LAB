@@ -33,4 +33,17 @@ def data_root() -> Path:
         base = os.environ.get("LOCALAPPDATA")
         root = Path(base) if base else Path.home()
         return root / APP_DATA_DIRNAME
+    test_data = os.environ.get("DICAR_TEST_DATA")
+    if test_data:
+        return Path(test_data)
     return Path(__file__).resolve().parents[1]
+
+
+def app_settings():
+    """Keep test settings out of the user's native Qt settings store."""
+    from PySide6.QtCore import QSettings
+
+    test_data = os.environ.get("DICAR_TEST_DATA")
+    if test_data:
+        return QSettings(str(Path(test_data) / "settings.ini"), QSettings.Format.IniFormat)
+    return QSettings("DiCAR", "DiCAR LAB")

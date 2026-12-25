@@ -5,6 +5,8 @@ env/
 ENV/
 
 # ---- Python 缓存与编译产物 ----
+/.check-*/
+.ruff_cache/
 __pycache__/
 *.py[cod]
 *$py.class

@@ -58,6 +58,9 @@ class ScopeWaveTests(unittest.TestCase):
         page.exit_replay()
         self.assertFalse(page.replay_mode)
         self.assertEqual(0, len(page.t))
+        self.assertEqual(6000, page.t.maxlen)
+        page._tel({"actual_rpm": 2.0})
+        self.assertEqual([2.0], page._times_values("actual_rpm")[1])
 
 
 if __name__ == "__main__":

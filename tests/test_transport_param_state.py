@@ -1,4 +1,5 @@
 import os
+import json
 import sys
 import time
 import unittest
@@ -25,6 +26,62 @@ class TransportParamStateTests(unittest.TestCase):
         bus = DataBus()
         protocol = JsonLineProtocol(bus)
         return TransportManager(bus, protocol, {"vehicle": {"display_name": "t"}})
+
+    def test_latest_set_survives_pending_write_and_wrong_or_stale_ack(self):
+        link = self._make_transport()
+        self.addCleanup(link.shutdown)
+        link.kind = "serial"
+        link.connected = True
+        sent = []
+        link.bus.tx_text.connect(lambda raw: sent.append(json.loads(raw)))
+        link.set_param("kp", 2)
+        link.set_param("kp", 3)
+        link.set_param("kp", 4)
+        link.protocol.feed(b'{"type":"ACK","key":"kp","seq":0,"value":-1}\n')
+        self.assertEqual(4, link.param_cache["kp"])
+        link.protocol.feed(b'{"type":"ACK","key":"ki","seq":1,"value":2}\n')
+        self.assertEqual(1, len(sent))
+        self.assertNotIn("ki", link.param_cache)
+        link.protocol.feed(b'{"type":"ACK","key":"kp","seq":1,"value":2}\n')
+        self.assertEqual([2, 4], [row["value"] for row in sent])
+        link.protocol.feed(b'{"type":"ACK","key":"kp","seq":2,"value":4}\n')
+        self.assertEqual(4, link.param_cache["kp"])
+        self.assertIsNone(link._param_inflight)
+
+    def test_invalid_or_rejected_readback_is_never_a_confirmation(self):
+        link = self._make_transport()
+        self.addCleanup(link.shutdown)
+        link.kind = "serial"
+        link.connected = True
+        events = []
+        link.bus.parameter_sync.connect(events.append)
+        link.get_param("kp")
+        for data in ({"value": "NaN"}, {"value": 2, "ok": "false"}, {"value": None}, {"value": "oops"}):
+            ack = {"type": "ACK", "key": "kp", "seq": 1, **data}
+            link.protocol.feed((json.dumps(ack) + "\n").encode())
+        self.assertNotIn("kp", link.param_cache)
+        self.assertNotIn("acked", [event["state"] for event in events])
+        self.assertEqual("deferred", events[-1]["state"])
+
+    def test_synchronous_simulator_progress_finishes_and_resets_on_disconnect(self):
+        from ui.parameters import ParametersPage
+        link = self._make_transport()
+        self.addCleanup(link.shutdown)
+        cfg = {"parameters": [{"key": "speed_kp"}, {"key": "speed_ki"}]}
+        page = ParametersPage(link.bus, link, cfg)
+        self.addCleanup(page.close)
+        link.connect_sim()
+        page._read_all()
+        self.assertIn("已确认", page.table.item(0, 3).text())
+        self.assertIn("2/2", page.progress.text())
+        self.assertAlmostEqual(0.85, float(page.table.item(0, 2).text()))
+        page.table.setCurrentCell(0, 2)
+        page.table.item(0, 2).setText("1.2")
+        page._send_selected()
+        self.assertIn("已确认", page.table.item(0, 3).text())
+        self.assertEqual(1.2, link.sim["params"]["speed_kp"])
+        link.disconnect()
+        self.assertIn("0/2", page.progress.text())
 
     def _fill_queues(self, transport):
         # 仿真器会同步 ACK，先压住退避时间让 SET/GET 停留在队列里

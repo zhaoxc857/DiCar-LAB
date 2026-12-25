@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
-title CAR LAB Launcher
+title DiCAR LAB Launcher
 cd /d "%~dp0"
 
 echo ==========================================
-echo CAR LAB v1.3.1
+type "%~dp0VERSION.txt"
 echo ==========================================
 echo.
 
@@ -39,11 +39,9 @@ if errorlevel 1 "%VENV%" -m ensurepip --upgrade
 
 "%VENV%" -m pip --version >nul 2>&1
 if errorlevel 1 (
-    echo pip is missing. Rebuilding environment...
-    rmdir /s /q "%~dp0.venv"
-    where py >nul 2>&1
-    if not errorlevel 1 (py -m venv "%~dp0.venv") else (python -m venv "%~dp0.venv")
-    if errorlevel 1 goto FAIL
+    echo pip is unavailable. Your existing environment was kept.
+    echo Repair pip or use the Windows desktop release.
+    goto FAIL
 )
 
 echo [3/3] Installing dependencies...

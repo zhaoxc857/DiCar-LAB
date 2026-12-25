@@ -14,7 +14,13 @@ class PathResolutionTests(unittest.TestCase):
     def test_source_run_keeps_everything_in_repository(self):
         self.assertFalse(paths.is_frozen())
         self.assertEqual(paths.resource_root(), ROOT / "CAR_LAB")
-        self.assertEqual(paths.data_root(), ROOT / "CAR_LAB")
+        with mock.patch.dict("os.environ", {"DICAR_TEST_DATA": ""}):
+            self.assertEqual(paths.data_root(), ROOT / "CAR_LAB")
+
+    def test_test_data_root_is_separate_from_source_resources(self):
+        with mock.patch.dict("os.environ", {"DICAR_TEST_DATA": str(ROOT / "scratch")}):
+            self.assertEqual(paths.data_root(), ROOT / "scratch")
+            self.assertEqual(paths.resource_root(), ROOT / "CAR_LAB")
 
     def test_frozen_run_reads_resources_from_bundle(self):
         with mock.patch.object(sys, "frozen", True, create=True), \

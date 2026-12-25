@@ -76,6 +76,11 @@ class VehicleConfigValidationTests(unittest.TestCase):
         cfg["transport"]["type"] = "bluetooth_serial"
         self.assertEqual([], self._errors(cfg))
 
+    def test_invalid_transport_and_channel_lists_do_not_crash_validation(self):
+        cfg = self._clean()
+        cfg.update({"transport": "can", "telemetry": ["oops"], "controls": [4]})
+        self.assertGreaterEqual(len(self._errors(cfg)), 3)
+
     def test_non_numeric_default_is_error(self):
         cfg = self._clean()
         cfg["parameters"] = [{"key": "k1", "default": "fast"}]

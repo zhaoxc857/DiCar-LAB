@@ -11,7 +11,8 @@ stdout which are parsed and filtered here.
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QSettings, QThread, QUrl, Signal
+from PySide6.QtCore import QProcess, QThread, QUrl, Signal
+from core.paths import app_settings
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -208,7 +209,7 @@ class FirmwareFlashPage(QWidget):
         super().__init__()
         self.state = FlashJobState()
         self.transport = transport
-        self.flash_backend = flash_backend
+        self.flash_backend = str(flash_backend) if flash_backend else ""
         self.process = None
         self._firmware_path = ""
         self._cancel_requested = False
@@ -217,7 +218,7 @@ class FirmwareFlashPage(QWidget):
         self._library_rows = []
         self.config = config
         self.vehicle_id = str(config.get("vehicle", {}).get("id", "default"))
-        self.settings = QSettings("DiCAR", "DiCAR LAB")
+        self.settings = app_settings()
         try:
             self.firmware_store = firmware_store if firmware_store is not None else FirmwareStore()
         except Exception:  # noqa: BLE001 - a read-only data dir must not kill the page
@@ -379,7 +380,7 @@ class FirmwareFlashPage(QWidget):
         menu = QMenu(button)
         menu.aboutToShow.connect(lambda: self._fill_port_menu(menu))
         button.setMenu(menu)
-        button.setPopupMode(QToolButton.InstantPopup)
+        button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         return button
 
     def _fill_port_menu(self, menu):
@@ -643,6 +644,7 @@ class FirmwareFlashPage(QWidget):
 
     def _start_flash(self):
         if self.state.state in (
+            FlashState.UNAVAILABLE,
             FlashState.VALIDATING,
             FlashState.FLASHING,
             FlashState.VERIFYING,
@@ -767,7 +769,7 @@ class FirmwareFlashPage(QWidget):
     def _on_output(self):
         if self.process is None:
             return
-        text = bytes(self.process.readAllStandardOutput()).decode(
+        text = bytes(self.process.readAllStandardOutput().data()).decode(
             "utf-8", errors="replace"
         )
         self._stm_pending += text
@@ -794,7 +796,7 @@ class FirmwareFlashPage(QWidget):
     def _on_error_output(self):
         if self.process is None:
             return
-        text = bytes(self.process.readAllStandardError()).decode(
+        text = bytes(self.process.readAllStandardError().data()).decode(
             "utf-8", errors="replace"
         )
         for line in text.splitlines():

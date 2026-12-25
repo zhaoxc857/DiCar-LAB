@@ -3,6 +3,7 @@ import math
 import socket
 import time
 from collections import deque
+from typing import TypedDict
 from PySide6.QtCore import QObject, QTimer, QThread, Signal, Slot
 
 try:
@@ -13,6 +14,17 @@ except Exception:
 from core.angle import wrap_deg
 from core.ble_transport import BleLink, scan_ble_devices
 from core.sim_plant import CustomLoop, HeadingLoop, SpeedLoop
+from core.slcan import CanAdapter
+from core.version import VERSION
+
+
+class _ParamOp(TypedDict):
+    kind: str
+    key: str
+    value: float | None
+    seq: int
+    retry: int
+    sent_at: float
 
 
 class SerialWorker(QObject):
@@ -25,7 +37,7 @@ class SerialWorker(QObject):
     """
 
     opened = Signal(bool, str, int)
-    rx = Signal(bytes)
+    rx = Signal(bytes, int)
     write_error = Signal(str)
     closed = Signal()
 
@@ -33,10 +45,14 @@ class SerialWorker(QObject):
         super().__init__()
         self._serial = None
         self._timer = None
+        self._generation = 0
 
     @Slot(str, int, int)
     def open_port(self, port, baud, generation):
+        self._generation = generation
         try:
+            if serial is None:
+                raise RuntimeError("未安装 pyserial")
             self._serial = serial.Serial(port, int(baud), timeout=0, write_timeout=0.2)
         except Exception as e:
             self._serial = None
@@ -56,10 +72,10 @@ class SerialWorker(QObject):
             if waiting:
                 data = self._serial.read(waiting)
                 if data:
-                    self.rx.emit(bytes(data))
+                    self.rx.emit(bytes(data), self._generation)
         except Exception as e:
             self._teardown()
-            self.opened.emit(False, str(e), -1)
+            self.opened.emit(False, str(e), self._generation)
 
     @Slot()
     def close_port(self):
@@ -124,10 +140,10 @@ class TransportManager(QObject):
         self.sock = None
         self.ble_link = BleLink()
         self.connected = False
-        self._serial_thread = None
-        self._serial_worker = None
         self._serial_generation = 0
         self._serial_meta = ("串口", "", 0)
+        self._can: CanAdapter | None = None
+        self._renew_hello_at = 0.0
         self._serial_thread = QThread()
         self._serial_thread.setObjectName("serial-worker")
         self._serial_worker = SerialWorker()
@@ -151,7 +167,7 @@ class TransportManager(QObject):
         self._last_sim_tel = 0.0
         self.param_cache = {}
         self._param_seq = 0
-        self._param_inflight = None
+        self._param_inflight: _ParamOp | None = None
         self._param_set_pending = {}
         self._param_set_order = deque()
         self._param_get_pending = deque()
@@ -159,7 +175,6 @@ class TransportManager(QObject):
         self._param_timeout_s = 0.60
         self._param_max_retries = 3
         self._param_backoff_until = 0.0
-        self.bus.ack.connect(self._cache_ack)
         self.bus.ack_detail.connect(self._handle_ack_detail)
 
     def _new_sim_loops(self):
@@ -183,6 +198,7 @@ class TransportManager(QObject):
     def _new_sim_state(self):
         return {
             "t": 0.0,
+            "n": 0,
             "target_rpm": 0.0,
             "actual_rpm": 0.0,
             "speed": 0.0,
@@ -225,16 +241,29 @@ class TransportManager(QObject):
             "rate_i": 0.0,
         }
 
+    def _start_session(self, label):
+        self.connected = True
+        self.bus.connection.emit(True, label)
+        self._hello()
+        self._service_param_queue()
+
+    def _hello(self):
+        compact = self.kind == "can" or (self.kind == "serial" and self._serial_meta[2] <= 9600)
+        self._renew_hello_at = time.monotonic() + 5.0
+        self.send_obj({"type": "HELLO", "version": "1.4", "compact": compact})
+
     def connect_sim(self):
         self.disconnect()
         self.kind = "sim"
-        self.connected = True
         self.sim = self._new_sim_state()
+        if self.config.get("transport", {}).get("type") == "sim":
+            for param in self.config.get("parameters", []):
+                if param.get("key") and isinstance(param.get("default"), (int, float)):
+                    self.sim["params"][param["key"]] = float(param["default"])
         self.sim_loops = self._new_sim_loops()
         self._sync_sim_gains()
         self.sim_timer.start(int(self.sim_dt * 1000))
-        self.bus.connection.emit(True, "仿真车已连接")
-        self._service_param_queue()
+        self._start_session("仿真车已连接")
 
     def scan_ble(self, timeout=4.0):
         return scan_ble_devices(timeout)
@@ -249,9 +278,7 @@ class TransportManager(QObject):
             self.kind = None
             self.connected = False
             raise
-        self.connected = True
-        self.bus.connection.emit(True, f"BLE {address}")
-        self._service_param_queue()
+        self._start_session(f"BLE {address}")
 
     def connect_serial(self, port, baud, label="串口"):
         """Asynchronously open the port on the worker thread.
@@ -260,30 +287,48 @@ class TransportManager(QObject):
         everything here returns immediately and the result arrives via
         the opened signal, keeping the GUI responsive.
         """
+        self._open_serial(port, baud, label)
+
+    def connect_can(self, port, bitrate=500000, baud=115200):
+        self._open_serial(port, baud, "CAN", CanAdapter(bitrate))
+
+    def _open_serial(self, port, baud, label, adapter=None):
         self.disconnect()
         if serial is None:
             raise RuntimeError("未安装 pyserial")
         self._serial_generation += 1
-        self.kind = "serial"
+        self._can = adapter
+        self.kind = "can" if adapter is not None else "serial"
         self._serial_meta = (label, port, int(baud))
         self.bus.connection.emit(False, f"{label} {port} 连接中…")
         self._serial_open_sig.emit(port, int(baud), self._serial_generation)
 
     def _on_serial_opened(self, ok, message, generation):
-        if generation != -1 and generation != self._serial_generation:
+        if generation != self._serial_generation:
             return
         if ok:
+            if self._can is not None:
+                self._serial_write_sig.emit(self._can.start())
+                return
             label, port, baud = self._serial_meta
-            self.connected = True
-            self.bus.connection.emit(True, f"{label} {port} @ {baud}")
-            self._service_param_queue()
+            self._start_session(f"{label} {port} @ {baud}")
         else:
-            self.connected = False
-            self.kind = None
-            self.bus.connection.emit(False, f"连接失败: {message}")
+            self.disconnect(f"连接失败: {message}")
 
-    def _on_serial_rx(self, data):
-        if self.kind == "serial":
+    def _on_serial_rx(self, data, generation):
+        if generation != self._serial_generation:
+            return
+        adapter = self._can
+        if adapter is not None:
+            try:
+                for raw in adapter.feed(data, self._serial_write_sig.emit):
+                    self.protocol.feed(raw)
+                if adapter.ready and not self.connected and self._can is adapter:
+                    self._start_session(f"CAN {self._serial_meta[1]} · {adapter.bitrate // 1000} kbit/s")
+            except ValueError as exc:
+                self.bus.tx_error.emit(str(exc))
+                self.disconnect(str(exc))
+        elif self.kind == "serial":
             self.protocol.feed(data)
 
     def _on_serial_write_error(self, message):
@@ -302,16 +347,20 @@ class TransportManager(QObject):
         s.setblocking(False)
         self.sock = s
         self.kind = "tcp"
-        self.connected = True
-        self.bus.connection.emit(True, f"TCP {host}:{port}")
-        self._service_param_queue()
+        self._start_session(f"TCP {host}:{port}")
 
-    def disconnect(self, reason="已断开"):
+    # Public transport API, distinct from QObject's signal-disconnect overloads.
+    def disconnect(self, reason="已断开"):  # ty: ignore[incompatible-method-override]
         """断开当前链路。参数缓存与队列只在「真正曾连接」时清理：
         离线时排队的 set_param 必须在随后的 connect_* 中自动下发。"""
         self.sim_timer.stop()
-        if self.kind == "serial":
+        self.protocol.reset()
+        opening = self.kind in ("serial", "can") and not self.connected
+        if self.kind in ("serial", "can"):
             self._serial_generation += 1
+            if self._can is not None and self._can.ready:
+                self._serial_write_sig.emit(b"C\r")
+            self._can = None
             self._serial_close_sig.emit()
         if self.sock is not None:
             try: self.sock.close()
@@ -325,6 +374,7 @@ class TransportManager(QObject):
         self.kind = None
         if was:
             self.reset_param_state()
+        if was or opening:
             self.bus.connection.emit(False, str(reason))
 
     def reset_param_state(self):
@@ -346,7 +396,12 @@ class TransportManager(QObject):
             self._sim_receive(obj)
         elif self.kind == "serial":
             self._serial_write_sig.emit(raw)
-        elif self.kind == "tcp":
+        elif self.kind == "can" and self._can is not None:
+            try:
+                self._serial_write_sig.emit(self._can.encode(raw))
+            except ValueError as exc:
+                self.bus.tx_error.emit(str(exc))
+        elif self.kind == "tcp" and self.sock is not None:
             try:
                 self.sock.sendall(raw)
             except BlockingIOError as e:
@@ -360,11 +415,13 @@ class TransportManager(QObject):
 
     def set_param(self, key, value):
         key = str(key); value = float(value)
+        if not math.isfinite(value):
+            raise ValueError("参数必须为有限数值")
         old = self.param_cache.get(key, "?")
         self.param_cache[key] = value
         self.bus.parameter_changed.emit(key, old, value)
         self._param_set_pending[key] = value
-        if key not in self._param_set_order and not (self._param_inflight and self._param_inflight.get("key") == key):
+        if key not in self._param_set_order:
             self._param_set_order.append(key)
         self.bus.parameter_sync.emit({
             "key": key, "value": value, "state": "queued",
@@ -372,51 +429,50 @@ class TransportManager(QObject):
         })
         self._service_param_queue()
 
-    def _cache_ack(self, key, value):
-        self.param_cache[str(key)] = value
-
     def _handle_ack_detail(self, detail):
         op = self._param_inflight
         if not op:
             return
         key = str(detail.get("key", ""))
         seq = detail.get("seq")
-        seq_match = seq is not None and str(seq) == str(op.get("seq"))
-        if seq is not None and not seq_match:
-            # 带 seq 但不匹配：同 key 的旧 ACK，直接丢弃，避免串扰。
+        if key != op["key"] or (seq is not None and str(seq) != str(op["seq"])):
             return
-        if not (seq_match or key == op["key"]):
+        # A newer value is already queued. An old ACK cannot confirm or
+        # overwrite it, and there is no need to retry the obsolete value.
+        if key in self._param_set_pending:
+            self._param_inflight = None
+            self._service_param_queue()
             return
-        if not detail.get("ok", True):
+        value = detail.get("value")
+        if value is None and op["kind"] == "SET":
+            value = op["value"]  # older firmware may send a bare successful ACK
+        try:
+            actual = float(value) if value is not None else math.nan
+        except (TypeError, ValueError, OverflowError):
+            actual = math.nan
+        if not detail.get("ok", True) or not math.isfinite(actual):
             self.bus.parameter_sync.emit({
                 "key": op["key"], "value": op.get("value"), "state": "retry",
-                "seq": op["seq"], "retry": op["retry"], "message": str(detail.get("error") or "MCU拒绝参数")
+                "seq": op["seq"], "retry": op["retry"], "message": str(detail.get("error") or "MCU 拒绝或回读无效")
             })
             self._retry_or_defer()
             return
-        if op["kind"] == "SET" and detail.get("value") is not None:
-            try:
-                desired = float(op["value"]); actual = float(detail["value"])
-                tol = max(1e-6, abs(desired) * 1e-5)
-                if abs(actual - desired) > tol:
-                    self.bus.parameter_sync.emit({
-                        "key": op["key"], "value": desired, "actual": actual,
-                        "state": "mismatch", "seq": op["seq"], "retry": op["retry"],
-                        "message": "ACK回读值与目标值不一致"
-                    })
-                    self._retry_or_defer()
-                    return
-                self.param_cache[op["key"]] = actual
-            except Exception:
-                self.param_cache[op["key"]] = op["value"]
-        elif op["kind"] == "SET":
-            self.param_cache[op["key"]] = op["value"]
-        self.bus.parameter_sync.emit({
-            "key": op["key"], "value": op.get("value"), "state": "acked",
-            "seq": op["seq"], "retry": op["retry"], "message": "MCU已确认"
-        })
+        desired = op["value"]
+        if desired is not None and not math.isclose(actual, desired, rel_tol=1e-5, abs_tol=1e-6):
+            self.bus.parameter_sync.emit({
+                "key": key, "value": desired, "actual": actual,
+                "state": "mismatch", "seq": op["seq"], "retry": op["retry"],
+                "message": "ACK回读值与目标值不一致"
+            })
+            self._retry_or_defer()
+            return
+        self.param_cache[key] = actual
         self._param_inflight = None
         self._param_backoff_until = 0.0
+        self.bus.parameter_sync.emit({
+            "key": key, "value": actual, "state": "acked",
+            "seq": op["seq"], "retry": op["retry"], "message": "MCU已确认"
+        })
         self._service_param_queue()
 
     def _next_param_seq(self):
@@ -429,12 +485,12 @@ class TransportManager(QObject):
         if not op or not self.connected: return
         obj={"type":op["kind"],"key":op["key"],"seq":op["seq"]}
         if op["kind"]=="SET": obj["value"]=op["value"]
-        self.send_obj(obj)
         op["sent_at"]=time.monotonic()
         self.bus.parameter_sync.emit({
             "key":op["key"],"value":op.get("value"),"state":"sending",
             "seq":op["seq"],"retry":op["retry"],"message":f'{op["kind"]} 已发送，等待 ACK'
         })
+        self.send_obj(obj)
 
     def _start_next_param_op(self):
         if self._param_inflight or not self.connected or time.monotonic() < self._param_backoff_until: return
@@ -455,6 +511,10 @@ class TransportManager(QObject):
     def _retry_or_defer(self):
         op=self._param_inflight
         if not op: return
+        if op["key"] in self._param_set_pending:
+            self._param_inflight = None
+            self._service_param_queue()
+            return
         if op["retry"] < self._param_max_retries:
             op["retry"] += 1
             self._send_inflight()
@@ -499,23 +559,30 @@ class TransportManager(QObject):
         self.send_obj({"type": "CMD", "key": str(key), "value": value})
 
     def _poll(self):
+        if self._can and not self._can.ready and 0 < self._can.deadline <= time.monotonic():
+            self.disconnect("SLCAN 适配器初始化超时")
+            return
         self._service_param_timeout()
         self._service_param_queue()
         # BLE events must be polled even during a reconnect period where connected=False.
         if self.kind == "ble":
             for event, message in self.ble_link.poll_events():
                 if event == "connected":
-                    self.connected = True
-                    self.bus.connection.emit(True, message)
+                    if not self.connected:
+                        self._start_session(message)
                 elif event in ("disconnected", "reconnecting"):
+                    self.protocol.reset()
                     self.connected = False
                     self.bus.connection.emit(False, message)
                 elif event == "error":
                     self.bus.event.emit("transport_error", {"message": message})
             for chunk in self.ble_link.poll_rx():
-                self.protocol.feed(chunk)
+                if self.connected:
+                    self.protocol.feed(chunk)
         if not self.connected:
             return
+        if self.protocol.hello.get("compact") is True and time.monotonic() >= self._renew_hello_at:
+            self._hello()
         try:
             if self.kind == "tcp" and self.sock:
                 try:
@@ -543,7 +610,14 @@ class TransportManager(QObject):
         typ = obj.get("type")
         key = str(obj.get("key", ""))
         value = obj.get("value")
-        if typ == "SET":
+        if typ == "HELLO":
+            labels = {p.get("key"): p.get("label", p.get("key")) for p in self.config.get("parameters", [])}
+            self._emit_sim_obj({
+                "type": "HELLO", "version": "1.4", "firmware": f"sim-{VERSION}",
+                "vehicle": self.config.get("vehicle", {}).get("id", "sim"),
+                "parameters": {k: {"default": v, "label": labels.get(k, k)} for k, v in self.sim["params"].items()},
+            })
+        elif typ == "SET":
             self.sim["params"][key] = float(value)
             self._sync_sim_gains()
             self._emit_sim_obj({"type": "ACK", "key": key, "value": float(value), "seq": obj.get("seq"), "ok": True})
@@ -714,4 +788,5 @@ class TransportManager(QObject):
             "fl_encoder": int(s["fl_encoder"]), "fr_encoder": int(s["fr_encoder"]),
             "rl_encoder": int(s["rl_encoder"]), "rr_encoder": int(s["rr_encoder"]),
         })
-        self._emit_sim_obj({"type": "TEL", "data": tel})
+        self._emit_sim_obj({"type": "TEL", "data": tel, "ts": round(s["t"] * 1000) & 0xFFFFFFFF, "n": s["n"]})
+        s["n"] = (s["n"] + 1) & 0xFFFFFFFF

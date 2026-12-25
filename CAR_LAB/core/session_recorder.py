@@ -44,7 +44,7 @@ class SessionRecorder(QObject):
         return self._count
 
     def start(self) -> Path:
-        if self._file is not None:
+        if self._file is not None and self._path is not None:
             return self._path
         recordings_dir()
         stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -76,7 +76,7 @@ class SessionRecorder(QObject):
         if self._file is None:
             return
         self._file.write(json.dumps(
-            {"t": round(time.monotonic() - self._t0, 4), "d": data},
+            {"t": round(max(0.0, self.bus.sample_time() - self._t0), 4), "d": data},
             ensure_ascii=False, separators=(",", ":"),
         ) + "\n")
         self._count += 1

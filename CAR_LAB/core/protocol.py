@@ -1,4 +1,7 @@
 import json
+import time
+
+from core.telemetry import TelemetryClock, expand_line1
 
 # 最大帧长：损坏串口/错误固件/恶意 TCP/BLE 节点可能灌入无换行数据。
 # 超过上限的未完成缓冲整体丢弃，避免内存无限增长；单行本身超过上限
@@ -11,7 +14,12 @@ ERROR_LOG_MAX = 300
 class JsonLineProtocol:
     def __init__(self, bus):
         self.bus = bus
+        self.reset()
+
+    def reset(self):
         self.buffer = bytearray()
+        self.clock = TelemetryClock()
+        self.hello = {}
 
     def encode(self, obj):
         text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
@@ -42,12 +50,12 @@ class JsonLineProtocol:
             self._protocol_error(self.buffer.decode("utf-8", errors="replace"))
             self.buffer.clear()
 
-    def _handle_line(self, line: bytes):
+    def _handle_line(self, line: bytes | bytearray):
         text = line.decode("utf-8", errors="replace")
         self.bus.rx_text.emit(text)
         try:
             obj = json.loads(text)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             self._protocol_error(text)
             return
         if not isinstance(obj, dict):
@@ -57,19 +65,31 @@ class JsonLineProtocol:
             return
         typ = obj.get("type")
         if typ == "TEL":
-            d = obj.get("data") or {}
-            if isinstance(d, dict):
-                self.bus.telemetry.emit(d)
+            if "line1" in obj:
+                d = expand_line1(obj["line1"])
+                if d is None or "data" in obj:
+                    self._protocol_error(text)
+                    return
+            else:
+                d = obj.get("data")
+            if isinstance(d, dict) and d:
+                sample = self.clock.observe(obj.get("ts"), obj.get("n"), time.monotonic())
+                if sample is not None:
+                    self.bus.publish_telemetry(d, sample)
+        elif typ == "HELLO":
+            self.hello = obj
+            self.bus.event.emit("HELLO", obj)
         elif typ == "ACK":
             detail = {
                 "key": str(obj.get("key", "")),
                 "value": obj.get("value"),
                 "seq": obj.get("seq"),
-                "ok": bool(obj.get("ok", True)),
+                "ok": obj.get("ok", True) is True or obj.get("ok") == 1,
                 "error": obj.get("error"),
                 "raw": obj,
             }
-            self.bus.ack.emit(detail["key"], detail["value"])
+            if detail["ok"]:
+                self.bus.ack.emit(detail["key"], detail["value"])
             self.bus.ack_detail.emit(detail)
         else:
             self.bus.event.emit(str(typ or "message"), obj)

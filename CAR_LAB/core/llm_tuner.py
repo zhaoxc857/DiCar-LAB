@@ -227,6 +227,7 @@ class DeepSeekClient:
             with self.opener(req, timeout=self.timeout_s) as resp:
                 payload = resp.read()
         except urllib.error.HTTPError as exc:
+            exc.close()
             raise LlmError(self._http_message(exc.code)) from None
         except (socket.timeout, TimeoutError):
             raise LlmError(f"请求超时（{self.timeout_s:g}s）") from None

@@ -35,13 +35,13 @@ class WindowsReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(jobs["test-linux"]["permissions"]["contents"], "read")
         self.assertEqual(jobs["test-linux"]["env"]["QT_QPA_PLATFORM"], "offscreen")
         linux_steps = " ".join(str(step) for step in jobs["test-linux"]["steps"])
-        self.assertIn("python -m unittest discover -s tests -v", linux_steps)
+        self.assertIn("python -B tools/run_tests.py -v", linux_steps)
 
         # build job 在测试之前先跑 ruff
         build_names = [step.get("name") for step in jobs["build"]["steps"]]
         self.assertLess(build_names.index("Lint (ruff)"), build_names.index("Run test suite"))
         self.assertIn("python -m ruff check .", source)
-        self.assertIn("python -m unittest discover -s tests -v", source)
+        self.assertIn("python -B tools/run_tests.py -v", str(jobs["build"]["steps"]))
         self.assertIn("build_portable_windows.ps1", source)
         self.assertIn("build_onefile_windows.ps1", source)
         # 第三方 action 全部固定到完整 commit SHA（供应链收紧），不得用可移动 tag

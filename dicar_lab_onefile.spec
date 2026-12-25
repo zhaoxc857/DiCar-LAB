@@ -12,6 +12,7 @@ analysis = Analysis(
     binaries=[],
     datas=[
         ("CAR_LAB/vehicles", "vehicles"),
+        ("CAR_LAB/ui/artwork", "ui/artwork"),
         ("CAR_LAB/docs", "docs"),
         ("CAR_LAB/examples", "examples"),
         ("tools/stm32flash.exe", "tools"),

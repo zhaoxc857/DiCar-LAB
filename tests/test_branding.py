@@ -32,6 +32,13 @@ class BrandingTests(unittest.TestCase):
         self.assertTrue(launcher.is_file(), launcher.name)
         self.assertIn('VENV / "bin/python.exe"', launcher.read_text(encoding="utf-8"))
 
+    def test_vehicle_launchers_read_current_version_and_keep_existing_environments(self):
+        for name in ("install.bat", "run.bat", "启动上位机.bat"):
+            source = (ROOT / "CAR_LAB" / name).read_text(encoding="utf-8")
+            self.assertNotIn("rmdir", source.lower(), name)
+            self.assertIn("VERSION.txt", source, name)
+            self.assertNotIn("v1.3.1", source, name)
+
 
 if __name__ == "__main__":
     unittest.main()

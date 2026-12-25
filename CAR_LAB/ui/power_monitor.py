@@ -27,6 +27,7 @@ def raw_to_voltage(raw, cfg):
 class PowerMonitor(QWidget):
     def __init__(self,bus,config):
         super().__init__(); self.cfg=config.get("power_monitor",{}); self.t0=time.monotonic(); self.t=deque(maxlen=1800)
+        self.bus=bus
         self.v=deque(maxlen=1800); self.li=deque(maxlen=1800); self.ri=deque(maxlen=1800); self.min_v=None; self.max_v=None
         root=QVBoxLayout(self)
         cards=QGroupBox("电源状态"); g=QGridLayout(cards)
@@ -53,7 +54,7 @@ class PowerMonitor(QWidget):
             v=computed; raw_text=f"{d[rk]} → {v:.2f}V"
         else:
             return
-        li=float(d.get(lk,0)); ri=float(d.get(rr,0)); self.t.append(time.monotonic()-self.t0); self.v.append(v); self.li.append(li); self.ri.append(ri)
+        li=float(d.get(lk,0)); ri=float(d.get(rr,0)); self.t.append(self.bus.sample_time()-self.t0); self.v.append(v); self.li.append(li); self.ri.append(ri)
         self.min_v=v if self.min_v is None else min(self.min_v,v); self.max_v=v if self.max_v is None else max(self.max_v,v)
         self.bat.setText(f"{v:.2f} V"); self.raw.setText(f"ADC RAW {raw_text}"); self.left.setText(f"左电流 {li:.2f} A"); self.right.setText(f"右电流 {ri:.2f} A")
         self.sag.setText(f"压降 {(self.max_v-v):.2f} V | 最低 {self.min_v:.2f} V")

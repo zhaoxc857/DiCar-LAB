@@ -1,7 +1,8 @@
 import os
 import sys
 from PySide6.QtWidgets import QApplication, QMessageBox
-from core.config import load_vehicle_config
+from core.config import load_startup_vehicle
+from core.paths import app_settings
 from core.bus import DataBus
 from core.logsetup import setup_logging
 from core.protocol import JsonLineProtocol
@@ -24,12 +25,11 @@ def main():
         return 2
 
     try:
-        config=load_vehicle_config()
+        config=load_startup_vehicle(app_settings())
         bus=DataBus()
         protocol=JsonLineProtocol(bus)
         transport=TransportManager(bus,protocol,config)
         win=MainWindow(bus,transport,config)
-        win.resize(1500,920)
         win.show()
         app.aboutToQuit.connect(transport.shutdown)
         if os.environ.get("DICAR_SMOKE_TEST") == "1":

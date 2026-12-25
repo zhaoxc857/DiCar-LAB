@@ -36,10 +36,10 @@ jobs:
       - name: Lint (ruff)
         run: |
           python -m pip install -r requirements-dev.txt
-          python -m ruff check .
+          python -m ruff check . --no-cache
 
       - name: Run test suite
-        run: python -m unittest discover -s tests -v
+        run: python -B tools/run_tests.py -v
 
       - name: Build portable Windows package
         shell: pwsh
@@ -88,7 +88,7 @@ jobs:
           python -m pip install -r CAR_LAB/requirements.txt
 
       - name: Run test suite
-        run: python -m unittest discover -s tests -v
+        run: python -B tools/run_tests.py -v
 
   # 发布专用 job：仅在推送 v* 标签时运行，且只在它身上放开写权限，
   # PR 构建与日常 push 全程只读，缩小被篡改后可写仓库的攻击面。

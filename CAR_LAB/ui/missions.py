@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QGroupBox,
     QPlainTextEdit, QMessageBox,
 )
-from PySide6.QtCore import QSettings
+from core.paths import app_settings
 
 from core.missions import MISSIONS, evaluate_mission
 
@@ -18,7 +18,7 @@ class MissionsPage(QWidget):
         super().__init__()
         self.bus = bus
         self.transport = transport
-        self.settings = QSettings("DiCAR", "DiCAR LAB")
+        self.settings = app_settings()
         self.samples = deque(maxlen=6000)
         self.mission = None
         self.phase = "idle"  # idle / settle / step / collect / done
@@ -38,11 +38,11 @@ class MissionsPage(QWidget):
         for mission in MISSIONS:
             box = QGroupBox()
             row = QHBoxLayout(box)
-            best = int(self.settings.value(f"missions/best/{mission['key']}", 0) or 0)
+            best = self._best(mission["key"])
             stars = "★" * best + "☆" * (2 - best)
             title = QLabel(f"{mission['title']}  {stars}")
             title.setObjectName("panelTitle")
-            brief = QLabel(mission["brief"])
+            brief = QLabel(str(mission["brief"]))
             brief.setObjectName("muted")
             brief.setWordWrap(True)
             start = QPushButton("开始本关")
@@ -69,6 +69,12 @@ class MissionsPage(QWidget):
         bus.telemetry.connect(self._tel)
 
     # -- flow ---------------------------------------------------------------
+
+    def _best(self, key):
+        try:
+            return max(0, min(2, int(str(self.settings.value(f"missions/best/{key}", 0)))))
+        except ValueError:
+            return 0
 
     def _start(self, mission):
         if self.transport is None or self.transport.kind != "sim":
@@ -111,13 +117,15 @@ class MissionsPage(QWidget):
     def _tel(self, data):
         if self.phase == "collect" and self.mission is not None:
             self.samples.append({
-                "t": time.monotonic(),
+                "t": self.bus.sample_time(),
                 self.mission["target_key"]: data.get(self.mission["target_key"], 0.0),
                 self.mission["sample_key"]: data.get(self.mission["sample_key"], 0.0),
             })
 
     def _finish(self):
         mission = self.mission
+        if mission is None:
+            return
         result = evaluate_mission(mission, list(self.samples))
         # 阶跃目标归零 + 恢复关卡前的参数
         step = mission["step"]
@@ -127,7 +135,7 @@ class MissionsPage(QWidget):
                 self.transport.set_param(key, value)
         self.log.appendPlainText("判分：" + "；".join(result["detail"]))
         if result["passed"]:
-            best = int(self.settings.value(f"missions/best/{mission['key']}", 0) or 0)
+            best = self._best(mission["key"])
             stars = max(best, result["stars"])
             self.settings.setValue(f"missions/best/{mission['key']}", stars)
             self.log.appendPlainText(

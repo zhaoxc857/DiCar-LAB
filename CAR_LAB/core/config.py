@@ -1,9 +1,40 @@
 from pathlib import Path
+import re
 import yaml
 
 from core.paths import resource_root
+from core.slcan import BITRATES
 
 VEHICLES = resource_root() / "vehicles"
+
+
+def vehicle_draft(hello: dict) -> dict | None:
+    """Convert HELLO parameters into a reviewable, simulation-only configuration."""
+    vehicle = hello.get("vehicle")
+    specs = hello.get("parameters")
+    if (hello.get("version") != "1.4" or not isinstance(vehicle, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", vehicle)
+            or not isinstance(specs, dict) or not specs):
+        return None
+    params = []
+    for key, spec in specs.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", key):
+            return None
+        if isinstance(spec, list) and len(spec) == 3:
+            spec = dict(zip(("min", "max", "default"), spec))
+        if not isinstance(spec, dict) or "default" not in spec:
+            return None
+        label = spec.get("label", key)
+        if not isinstance(label, str) or not label.isprintable() or len(label) > 80:
+            return None
+        values = {k: spec[k] for k in ("default", "min", "max") if k in spec}
+        if not all(type(v) in (int, float) and -1e38 <= v <= 1e38 for v in values.values()):
+            return None
+        if not values.get("min", -1e38) <= values["default"] <= values.get("max", 1e38):
+            return None
+        params.append({"key": key, "label": label, **values})
+    return {"vehicle": {"id": vehicle, "display_name": f"{vehicle} · 草稿"},
+            "transport": {"type": "sim"}, "parameters": params}
 
 
 def _vehicle_order(path):
@@ -40,6 +71,28 @@ def load_vehicle_config(path=None):
     return cfg
 
 
+def vehicle_reference(path):
+    """A stable settings value across single-file extraction directories."""
+    return Path(path).relative_to(VEHICLES).as_posix()
+
+
+def load_startup_vehicle(settings):
+    saved = str(settings.value("vehicle/last", "") or "")
+    # Only load installed templates. Older installations stored absolute paths.
+    if saved:
+        for path in list_vehicle_files():
+            if saved not in (str(path), vehicle_reference(path)):
+                continue
+            try:
+                config = load_vehicle_config(path)
+                if not any(issue["severity"] == "error" for issue in validate_vehicle_config(config)):
+                    return config
+            except (OSError, ValueError, TypeError, AttributeError, yaml.YAMLError):
+                pass
+            break
+    return load_vehicle_config()
+
+
 def validate_vehicle_config(cfg):
     issues = []
     params = cfg.get("parameters", []) or []
@@ -52,12 +105,15 @@ def validate_vehicle_config(cfg):
                    not all(isinstance(x, dict) for x in params)):
         issues.append({"severity": "error", "message": "parameters 必须是对象列表"})
         params = []  # 结构错误后基于干净集合继续，避免下游二次崩溃
+    channels = {}
     for section in ("controls", "telemetry"):
         value = cfg.get(section)
         if value is not None and (not isinstance(value, list) or
                                   not all(isinstance(x, dict) for x in value)):
             issues.append({"severity": "error",
                            "message": f"{section} 必须是对象列表"})
+            value = []
+        channels[section] = {str(x["key"]).strip() for x in value or [] if x.get("key")}
     for section, field in (("chassis_debug", "motors"), ("chassis_motion", "axes")):
         node = cfg.get(section)
         if node is not None and not isinstance(node, dict):
@@ -75,12 +131,20 @@ def validate_vehicle_config(cfg):
     if family and family not in ("STM32F1", "STM32F4", "MSPM0G3507"):
         issues.append({"severity": "error",
                        "message": f"flash.family 未知芯片族：{family}"})
-    transport_type = str((cfg.get("transport") or {}).get("type", "")).strip().lower()
+    transport = cfg.get("transport", {})
+    if not isinstance(transport, dict):
+        issues.append({"severity": "error", "message": "transport 必须是对象"})
+        transport = {}
+    transport_type = str(transport.get("type", "")).strip().lower()
     if transport_type and transport_type not in (
-        "sim", "serial", "bluetooth_serial", "ble", "tcp"
+        "sim", "serial", "bluetooth_serial", "ble", "tcp", "can"
     ):
         issues.append({"severity": "error",
                        "message": f"transport.type 未知连接类型：{transport_type}"})
+    if transport_type == "can":
+        bitrate = transport.get("bitrate", 500000)
+        if type(bitrate) is not int or bitrate not in BITRATES:
+            issues.append({"severity": "error", "message": "transport.bitrate 不支持该 CAN 速率"})
 
     for i, item in enumerate(params):
         key = str(item.get("key", "")).strip()
@@ -118,11 +182,11 @@ def validate_vehicle_config(cfg):
         if key not in defined:
             issues.append({"severity":"warning","message":f"{where} 引用了未定义参数：{key}"})
 
-    telemetry = {str(x.get("key","")).strip() for x in (cfg.get("telemetry",[]) or []) if x.get("key")}
+    telemetry = channels["telemetry"]
     for key in sorted(set(defined) & telemetry):
         issues.append({"severity":"error","message":f"参数 key 与遥测 key 冲突：{key}"})
 
-    controls = {str(x.get("key","")).strip() for x in (cfg.get("controls",[]) or []) if x.get("key")}
+    controls = channels["controls"]
     for key in sorted(set(defined) & controls):
         issues.append({"severity":"warning","message":f"参数 key 与控制 key 重名：{key}"})
 

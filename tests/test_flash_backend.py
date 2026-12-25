@@ -36,7 +36,7 @@ class FlashBackendTests(unittest.TestCase):
 
                 real_file = fb.__file__
                 try:
-                    fb.__file__ = str(Path(tmp) / "core" / "flash_backend.py")
+                    fb.__file__ = str(Path(tmp) / "CAR_LAB" / "core" / "flash_backend.py")
                     self.assertIsNone(fb.find_stm32flash(ROOT / "no-such-dir"))
                 finally:
                     fb.__file__ = real_file

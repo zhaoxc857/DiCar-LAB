@@ -212,6 +212,13 @@ class DeepSeekClientTests(unittest.TestCase):
     def test_http_429(self):
         self._assert_error(urllib.error.HTTPError("u", 429, "Too Many", {}, None), "额度/频率受限")
 
+    def test_http_error_closes_response_stream(self):
+        import io
+
+        stream = io.BytesIO(b"error")
+        self._assert_error(urllib.error.HTTPError("u", 302, "redirect", {}, stream), "302")
+        self.assertTrue(stream.closed)
+
     def test_timeout(self):
         self._assert_error(socket.timeout("timed out"), "超时")
         self._assert_error(TimeoutError(), "超时")

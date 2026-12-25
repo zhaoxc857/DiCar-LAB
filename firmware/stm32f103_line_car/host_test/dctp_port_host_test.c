@@ -47,6 +47,7 @@ HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart,
     if ((huart == &huart1) && (size < sizeof g_tx_buf)) {
         memcpy(g_tx_buf, p_data, size);
         g_tx_len = size;
+        g_tx_buf[size] = 0;
         return HAL_OK;
     }
     return HAL_ERROR;
@@ -70,9 +71,55 @@ static int fail(const char *what)
     return 1;
 }
 
-int main(void)
+static int report_frames(void)
+{
+    dctp_telemetry_t sample = {0x81, -1.5f, -301, 405, 12, 15, 20.5f, 21.0f};
+    if (!dctp_port_init()) {
+        return fail("cannot initialize telemetry");
+    }
+    dctp_port_set_telemetry(&sample);
+    dctp_port_poll(250u);
+    printf("%s", (char *)g_tx_buf);
+    HAL_UART_TxCpltCallback(&huart1);
+    feed_text("{\"type\":\"HELLO\",\"version\":\"1.4\",\"compact\":false}\n");
+    dctp_port_poll(251u);
+    printf("%s", (char *)g_tx_buf);
+    HAL_UART_TxCpltCallback(&huart1);
+    dctp_port_poll(500u);
+    printf("%s", (char *)g_tx_buf);
+    HAL_UART_TxCpltCallback(&huart1);
+    feed_text("{\"type\":\"HELLO\",\"version\":\"1.4\",\"compact\":true}\n");
+    dctp_port_poll(501u);
+    printf("%s", (char *)g_tx_buf);
+    HAL_UART_TxCpltCallback(&huart1);
+    for (uint32_t tick = 750u; tick <= 1500u; tick += 250u) {
+        dctp_port_poll(tick);
+        printf("%s", (char *)g_tx_buf);
+        HAL_UART_TxCpltCallback(&huart1);
+    }
+    /* Discovery must not act as a control keepalive. */
+    feed_text("{\"type\":\"SET\",\"key\":\"control_enabled\",\"value\":1}\n");
+    dctp_port_poll(1510u);
+    HAL_UART_TxCpltCallback(&huart1);
+    feed_text("{\"type\":\"HELLO\",\"version\":\"1.4\",\"compact\":true}\n");
+    dctp_port_poll(3511u);
+    if (dctp_port_get_tuning().enabled) {
+        return fail("HELLO renewed the command watchdog");
+    }
+    HAL_UART_TxCpltCallback(&huart1);
+    dctp_port_poll(20000u);
+    HAL_UART_TxCpltCallback(&huart1);
+    dctp_port_poll(20250u);
+    printf("%s", (char *)g_tx_buf);
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     uint32_t now_ms = 0u;
+    if ((argc == 2) && (strcmp(argv[1], "--frames") == 0)) {
+        return report_frames();
+    }
 
     if (!dctp_port_init()) {
         return fail("dctp_port_init returned false");

@@ -64,7 +64,7 @@ class SpeedLab(QWidget):
         now=time.monotonic()
         if self.last_tel:self.rx_intervals.append(now-self.last_tel)
         self.last_tel=now
-        t=now-self.t0; self.t.append(t)
+        t=self.bus.sample_time()-self.t0; self.t.append(t)
         target=float(d.get(self.cfg.get("target_key","target_rpm"),0)); actual=float(d.get(self.cfg.get("actual_key","actual_rpm"),0))
         error=float(d.get(self.cfg.get("error_key","speed_error"),target-actual)); out=float(d.get(self.cfg.get("output_key","motor_pwm"),0))
         for k,v in [("target",target),("actual",actual),("error",error),("output",out)]: self.series[k].append(v)
@@ -77,5 +77,7 @@ class SpeedLab(QWidget):
         vals=list(self.series["error"])[-400:]
         if vals:
             lo=min(vals); hi=max(vals); pad=max(0.5,(hi-lo)*.12)
-            self.p2.setYRange(lo-pad,hi+pad,padding=0)
-        right=x[-1]; self.p1.setXRange(max(0,right-20),right,padding=0); self.p2.setXRange(max(0,right-20),right,padding=0)
+            self.p2.getViewBox().setYRange(lo-pad,hi+pad,padding=0)
+        right=x[-1]
+        for plot in (self.p1,self.p2):
+            plot.getViewBox().setXRange(max(0,right-20),right,padding=0)

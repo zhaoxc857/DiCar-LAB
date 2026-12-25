@@ -81,7 +81,7 @@ class CustomLoopLab(QWidget):
         self.simple_hint.setWordWrap(True); g.addWidget(self.simple_hint,1,0,1,4)
 
         names=[("名称","name"),("单位","unit"),("目标命令","target_command_key"),("目标遥测","target_key"),("反馈遥测","feedback_key"),("误差遥测","error_key"),("输出遥测","output_key"),("Kp Key","kp"),("Ki Key","ki"),("Kd Key","kd")]
-        self.fields={}; self.expert_widgets=[]
+        self.fields={}; self.expert_widgets: list[QWidget]=[]
         for i,(label,key) in enumerate(names,start=2):
             lab=QLabel(label); edit=QLineEdit(); self.fields[key]=edit
             g.addWidget(lab,i,0); g.addWidget(edit,i,1,1,3); self.expert_widgets += [lab,edit]
@@ -205,7 +205,7 @@ class CustomLoopLab(QWidget):
         if key in watched:self.log.appendPlainText(f"确认：{key} = {value}")
 
     def _tel(self,d):
-        c=self.current; now=time.monotonic(); self.t.append(now-self.t0); self.latest=d
+        c=self.current; now=self.bus.sample_time(); self.t.append(now-self.t0); self.latest=d
         def val(key,default=0.0):
             try:return float(d.get(key,default))
             except Exception:return default

@@ -6,10 +6,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseDocumentationTests(unittest.TestCase):
+    def test_dashboard_features_are_in_release_notes(self):
+        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertLess(changelog.index("## v1.17.0"), changelog.index("## v1.16.0"))
+        section = changelog.split("## v1.16.0")[0]
+        for term in ("Ctrl+K", "总览", "示波器", "未确认"):
+            self.assertIn(term, section)
+
     def test_readme_names_download_and_documents_wireless_flashing(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("DiCAR-LAB-v1.15.0-Windows-x64.zip", readme)
-        self.assertIn("DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe", readme)
+        version = (ROOT / "VERSION.txt").read_text(encoding="utf-8").strip().split()[-1]
+        self.assertIn(f"DiCAR-LAB-{version}-Windows-x64.zip", readme)
+        self.assertIn(f"DiCAR-LAB-{version}-Windows-x64-onefile.exe", readme)
         self.assertIn("LOCALAPPDATA", readme)
         self.assertIn("https://github.com/zhaoxc857/DiCar-LAB/releases", readme)
         self.assertIn("无限烧录路线图", readme)

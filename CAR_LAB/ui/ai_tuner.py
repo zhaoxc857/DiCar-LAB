@@ -1,16 +1,23 @@
 from __future__ import annotations
 import time
+from typing import TypedDict
 from collections import deque
-from PySide6.QtCore import QTimer, QSettings, QThread, Signal
+from PySide6.QtCore import QTimer, QThread, Signal
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QGroupBox,QLabel,QPushButton,QDoubleSpinBox,QPlainTextEdit,QCheckBox,QMessageBox,QComboBox,QLineEdit,QTableWidget,QTableWidgetItem)
 from core.metrics import response_metrics, score_speed_metrics
 from core.history_store import HistoryStore
+from core.paths import app_settings
 from core.sweep import parse_candidates, pick_best
 from core.sysid import MIN_SAMPLES, identify_and_tune, to_user_gains, tune_from_fopdt
 from core.llm_tuner import (DeepSeekClient, LlmError, TuningContext, bounds_from_vehicle,
                             redact, resolve_api_key, rule_based_suggestions)
 
 SETTINGS_KEY_API = "ai/deepseek_api_key"
+
+
+class _Validation(TypedDict):
+    id: int
+    parameters: dict[str, float]
 
 
 class _LlmWorker(QThread):
@@ -41,8 +48,9 @@ class AITunerPage(QWidget):
     """
     def __init__(self,bus,transport,config):
         super().__init__(); self.bus=bus;self.transport=transport;self.config=config;self.cfg=config.get("speed_lab",{});self.samples=deque(maxlen=3000);self.running=False;self.started=0;self.store=HistoryStore()
-        self.settings=QSettings("DiCAR","DiCAR LAB")
-        self.last_metrics=None;self.last_model=None;self.llm_result=None;self.pending_validation=None;self._llm_worker=None
+        self.settings=app_settings()
+        self.last_metrics=None;self.last_model=None;self.llm_result=None;self._llm_worker=None
+        self.pending_validation: _Validation | None = None
         root=QVBoxLayout(self)
         box=QGroupBox("速度环阶跃分析 / 本地 AI 建议");g=QGridLayout(box)
         self.target=QDoubleSpinBox();self.target.setRange(-10000,10000);self.target.setValue(500);self.seconds=QDoubleSpinBox();self.seconds.setRange(.5,15);self.seconds.setValue(3.0);self.unlock=QCheckBox("我已确认实车已架空/安全，允许发送阶跃目标")
@@ -215,12 +223,12 @@ class AITunerPage(QWidget):
         self.out.appendPlainText(f"已下发最优参数 {self.sweep_param_key}={best['value']:g}（等待 ACK 回读确认）。")
 
     def _tel(self,d):
-        now=time.monotonic()
+        now=self.bus.sample_time()
         if self.sweep_phase=="collect":
             tk=self.cfg.get("target_key","target_rpm");ak=self.cfg.get("actual_key","actual_rpm")
             self.sweep_samples.append({"t":now,"target":float(d.get(tk,self.target.value())),"actual":float(d.get(ak,0))})
         if not self.running:return
-        now=time.monotonic()-self.started;tk=self.cfg.get("target_key","target_rpm");ak=self.cfg.get("actual_key","actual_rpm")
+        now=max(0.0,now-self.started);tk=self.cfg.get("target_key","target_rpm");ak=self.cfg.get("actual_key","actual_rpm")
         self.samples.append({"t":now,"target":float(d.get(tk,self.target.value())),"actual":float(d.get(ak,0)),"output":float(d.get(self.cfg.get("output_key","motor_pwm"),0))})
     def _tick(self):
         if not self.running or time.monotonic()-self.started<self.seconds.value():return
@@ -241,7 +249,7 @@ class AITunerPage(QWidget):
         row=QHBoxLayout()
         row.addWidget(QLabel("API Key"))
         self.key_edit=QLineEdit()
-        self.key_edit.setEchoMode(QLineEdit.Password)
+        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_edit.setPlaceholderText("sk-…，只保存在本机 QSettings")
         row.addWidget(self.key_edit,1)
         self.key_label=QLabel("未保存")
@@ -395,7 +403,8 @@ class AITunerPage(QWidget):
             for c,text in enumerate(cells):self.llm_table.setItem(r,c,QTableWidgetItem(text))
 
     def _apply_llm(self):
-        suggestions=(self.llm_result or {}).get("suggestions",[])
+        result=self.llm_result or {}
+        suggestions=result.get("suggestions",[])
         if not suggestions:return
         if not self.transport.connected:
             self.out.appendPlainText("尚未连接车辆，建议未应用。");return
@@ -418,8 +427,8 @@ class AITunerPage(QWidget):
         notes=redact("; ".join(f"{s['key']}: {s.get('reason','')}" for s in suggestions),key)
         rec_id=self.store.add("llm_suggestion","AI 调参建议",self.config.get("vehicle",{}).get("display_name",""),notes=notes,
                               parameters=applied,
-                              metrics={"before":dict(self.last_metrics or {}),"risk":redact(str(self.llm_result.get("risk","")),key),
-                                       "confidence":float(self.llm_result.get("confidence",0))})
+                              metrics={"before":dict(self.last_metrics or {}),"risk":redact(str(result.get("risk","")),key),
+                                       "confidence":float(result.get("confidence",0))})
         self.pending_validation={"id":rec_id,"parameters":applied}
         self.llm_apply.setEnabled(False)
         self.out.appendPlainText(f"已应用 {len(applied)} 条建议（记录 #{rec_id}），下一次阶跃分析结果将作为验证记录。")

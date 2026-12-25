@@ -43,7 +43,7 @@ class FirmwareProtocolContractTests(unittest.TestCase):
         self.assertIn('"fw_version"', source)
         self.assertIn("fw_version=", source)
         self.assertIn("DCTP_PORT_VERSION", header)
-        self.assertIn('"1.1.0"', header)
+        self.assertIn('"1.2.0"', header)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 
 from collections import deque
+from math import isfinite
+from typing import cast
 import time
 import pyqtgraph as pg
 from PySide6.QtCore import QTimer, Qt
@@ -121,7 +123,8 @@ class ScopePage(QWidget):
                 self.presets[str(name)]=[str(x) for x in keys]
         self.default_preset=next(iter(config.get("scope_presets",{}) or {}), "速度")
         self.window_s=20.0; self.auto_y=True; self.scale_mode="局部"
-        self.t=deque(maxlen=6000); self.data={}; self.channels=[]
+        self.t=deque(maxlen=6000); self.channels=[]
+        self.data: dict[str, deque[float | None] | list[float | None]] = {}
         self.t0=time.monotonic(); self.freeze=False
         self.recording=False; self.record_t=[]; self.record_data={}
         self.record_cap=60000; self.record_truncated=False
@@ -130,20 +133,28 @@ class ScopePage(QWidget):
         # 持久曲线：每个通道一个 PlotDataItem，只更新数据而不是每帧重建，多通道下更省 CPU。
         # 颜色从主题令牌取（_color_for），深浅主题各有一套曲线色板。
         self._curves={}; self._color_idx={}; self._next_color=0
+        self._curve_theme = theme.current_theme
         root=QVBoxLayout(self); root.setContentsMargins(8,8,8,8); root.setSpacing(8)
 
         top=QHBoxLayout()
         self.preset=QComboBox(); self.preset.addItems(list(self.presets.keys())); self.preset.currentTextChanged.connect(self.apply_preset)
         top.addWidget(QLabel("工作组")); top.addWidget(self.preset)
         self.search=QLineEdit(); self.search.setPlaceholderText("搜索通道"); self.search.textChanged.connect(self.filter_channels); top.addWidget(self.search,1)
+        self.search.setMinimumWidth(110)
+        self.search.setAccessibleName("搜索通道")
+        self.search.setClearButtonEnabled(True)
         self.freeze_btn=QPushButton("冻结"); self.freeze_btn.clicked.connect(self.toggle_freeze); top.addWidget(self.freeze_btn)
         self.follow_btn=QPushButton("跟随最新"); self.follow_btn.clicked.connect(self.follow_latest); top.addWidget(self.follow_btn)
-        self.record_btn=QPushButton("开始录制"); self.record_btn.clicked.connect(self.toggle_record); top.addWidget(self.record_btn)
-        self.export_btn=QPushButton("导出CSV"); self.export_btn.clicked.connect(lambda:self._export_wave()); top.addWidget(self.export_btn)
-        self.load_btn=QPushButton("加载CSV回看"); self.load_btn.clicked.connect(lambda:self._load_wave()); top.addWidget(self.load_btn)
-        self.exit_replay_btn=QPushButton("退出回看"); self.exit_replay_btn.setEnabled(False); self.exit_replay_btn.clicked.connect(self.exit_replay); top.addWidget(self.exit_replay_btn)
+        self.record_btn=QPushButton("开始录制"); self.record_btn.clicked.connect(self.toggle_record)
+        self.record_btn.setObjectName("primary")
+        self.export_btn=QPushButton("导出 CSV"); self.export_btn.clicked.connect(lambda:self._export_wave())
+        self.load_btn=QPushButton("加载 CSV 回看"); self.load_btn.clicked.connect(lambda:self._load_wave())
+        self.exit_replay_btn=QPushButton("退出回看"); self.exit_replay_btn.setEnabled(False); self.exit_replay_btn.clicked.connect(self.exit_replay)
         top.addWidget(QLabel("时间窗"))
-        self.window=QDoubleSpinBox(); self.window.setRange(2,300); self.window.setValue(20); self.window.setSuffix(" s"); self.window.valueChanged.connect(lambda v:setattr(self,"window_s",float(v))); top.addWidget(self.window)
+        self.window_spin=QDoubleSpinBox()
+        self.window_spin.setRange(2,300); self.window_spin.setValue(20); self.window_spin.setSuffix(" s")
+        self.window_spin.valueChanged.connect(lambda v:setattr(self,"window_s",float(v)))
+        top.addWidget(self.window_spin)
         self.y_mode=QComboBox(); self.y_mode.addItems(["局部","全范围","固定"]); self.y_mode.currentTextChanged.connect(self._y_mode_changed)
         top.addWidget(QLabel("Y轴")); top.addWidget(self.y_mode)
         root.addLayout(top)
@@ -151,31 +162,41 @@ class ScopePage(QWidget):
         split=QHBoxLayout()
         left=QFrame(); left.setObjectName("panel"); ll=QVBoxLayout(left); ll.addWidget(QLabel("通道"))
         self.list=QListWidget(); self.list.itemChanged.connect(lambda _item:self._draw()); ll.addWidget(self.list,1)
-        split.addWidget(left,0)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left.setMinimumWidth(146)
+        left.setMaximumWidth(240)
+        split.addWidget(left,2)
 
         center=QVBoxLayout()
         self.plot=pg.PlotWidget(title="实时示波器")
         self.plot.showGrid(x=True,y=True,alpha=.18); self.legend=self.plot.addLegend(); self.plot.setLabel("bottom","时间",units="s")
         self.plot.setLabel("left","数值")
-        self.plot.scene().sigMouseMoved.connect(self._mouse_moved)
-        self.plot.scene().sigMouseClicked.connect(self._mouse_clicked)
+        scene=cast(pg.GraphicsScene,self.plot.scene())
+        scene.sigMouseMoved.connect(self._mouse_moved)
+        scene.sigMouseClicked.connect(self._mouse_clicked)
+        self.view=cast(pg.ViewBox,self.plot.getViewBox())
         center.addWidget(self.plot,1)
         buttons=QHBoxLayout()
         for text,fn in [("清除 A/B",self.clear_ab_cursor),("局部放大",self.local_view),("重置视图",self.reset_view)]:
             b=QPushButton(text); b.clicked.connect(fn); buttons.addWidget(b)
         buttons.addStretch()
-        center.addLayout(buttons); split.addLayout(center,1)
+        for control in (self.record_btn, self.export_btn, self.load_btn, self.exit_replay_btn):
+            buttons.addWidget(control)
+        split.addLayout(center,7)
 
         right=QFrame(); right.setObjectName("panel"); rl=QVBoxLayout(right)
         rl.addWidget(QLabel("数据探针"))
         self.probe=QLabel("把鼠标移动到曲线上即可读取"); self.probe.setAlignment(Qt.AlignmentFlag.AlignTop|Qt.AlignmentFlag.AlignLeft); self.probe.setWordWrap(True); rl.addWidget(self.probe)
         self.cursor_info=QLabel("A/B：未锁定"); self.cursor_info.setWordWrap(True); rl.addWidget(self.cursor_info)
         self.status=QLabel("RX -- Hz"); self.status.setObjectName("muted"); rl.addStretch(); rl.addWidget(self.status)
-        split.addWidget(right,0)
+        right.setMinimumWidth(144)
+        right.setMaximumWidth(228)
+        split.addWidget(right,2)
         root.addLayout(split,1)
+        root.addLayout(buttons)
 
         bus.telemetry.connect(self._tel)
-        timer=QTimer(self); timer.timeout.connect(self._draw); timer.start(50)
+        timer=QTimer(self); timer.timeout.connect(self._draw_if_visible); timer.start(50)
         self.preset.blockSignals(True); self.preset.setCurrentText(self.default_preset); self.preset.blockSignals(False)
         self.apply_preset(self.default_preset)
 
@@ -205,6 +226,7 @@ class ScopePage(QWidget):
             item.setCheckState(Qt.CheckState.Checked if k in checked else Qt.CheckState.Unchecked)
             self.list.addItem(item)
         self.list.blockSignals(False)
+        self.filter_channels(self.search.text())
 
     def filter_channels(self,text):
         t=text.lower().strip()
@@ -218,13 +240,20 @@ class ScopePage(QWidget):
 
     def _tel(self,d):
         if not d or self.replay_mode:return
-        now=time.monotonic()-self.t0; self.t.append(now)
+        now=self.bus.sample_time()-self.t0; self.t.append(now)
+        for values in self.data.values():
+            values.append(None)
+        added=False
         for k,v in list(d.items()) + list(derive_channels(d,self.config).items()):
             if isinstance(v,(int,float)) and not isinstance(v,bool):
                 if k not in self.channels:
                     self.channels.append(k)
-                    self._rebuild_list(self._selected())
-                self.data.setdefault(k,deque(maxlen=6000)).append(float(v))
+                    added=True
+                if k not in self.data:
+                    self.data[k]=deque[float | None]([None]*len(self.t),maxlen=6000)
+                self.data[k][-1]=float(v)
+        if added:
+            self._rebuild_list(self._selected())
         if self.recording:
             if len(self.record_t)>=self.record_cap:
                 self.record_truncated=True; self.toggle_record()
@@ -309,7 +338,7 @@ class ScopePage(QWidget):
 
     def exit_replay(self):
         self.replay_mode=False
-        self.t.clear(); self.data.clear()
+        self.t=deque(maxlen=6000); self.data.clear()
         self.plot.setTitle("实时示波器")
         self.exit_replay_btn.setEnabled(False)
         self.record_btn.setEnabled(True)
@@ -321,7 +350,7 @@ class ScopePage(QWidget):
     def _times_values(self,k):
         vals=list(self.data.get(k,[])); ts=list(self.t); n=min(len(vals),len(ts))
         ts=ts[-n:]; vals=vals[-n:]
-        pairs=[(t,v) for t,v in zip(ts,vals) if v is not None]
+        pairs=[(t,v) for t,v in zip(ts,vals) if v is not None and isfinite(v)]
         if not pairs:return [],[]
         return [p[0] for p in pairs],[p[1] for p in pairs]
 
@@ -330,7 +359,16 @@ class ScopePage(QWidget):
             self._color_idx[k]=self._next_color%8; self._next_color+=1
         return theme.plot_color(self._color_idx[k])
 
+    def _draw_if_visible(self):
+        if self.isVisible():
+            self._draw()
+
     def _draw(self):
+        if self._curve_theme != theme.current_theme:
+            for key, curve in self._curves.items():
+                curve.setPen(pg.mkPen(self._color_for(key), width=2))
+            self._curve_theme = theme.current_theme
+            self._style_legend()
         if self.freeze:return
         selected=self._selected(); selset=set(selected)
         # 移除不再选中的曲线（连同图例项）
@@ -340,31 +378,43 @@ class ScopePage(QWidget):
                 except Exception:pass
                 del self._curves[k]
         all_vals=[]
+        left = self.t[-1] - self.window_s if self.t else 0.0
         for k in selected:
             x,y=self._times_values(k)
             curve=self._curves.get(k)
             if curve is None:
                 curve=self.plot.plot([],[],name=self._cname(k),pen=pg.mkPen(self._color_for(k),width=2))
                 self._curves[k]=curve
+                self._style_legend()
             curve.setData(x,y)
-            if y:all_vals.extend(y[-1500:])
+            if self.scale_mode == "局部":
+                all_vals.extend(v for stamp, v in zip(x, y) if stamp >= left)
+            else:
+                all_vals.extend(y)
         if self.auto_y and all_vals:
             lo=min(all_vals); hi=max(all_vals)
             if self.scale_mode=="局部":
-                vals=all_vals[-400:] if len(all_vals)>400 else all_vals; lo=min(vals); hi=max(vals); pad=max(.5,(hi-lo)*.12)
+                pad=max(.5,(hi-lo)*.12)
             elif self.scale_mode=="全范围":
                 pad=max(1,(hi-lo)*.05)
             else:
                 lo,hi=-100,100; pad=0
             if hi-lo<1e-9: lo-=1; hi+=1
-            self.plot.setYRange(lo-pad,hi+pad,padding=0)
+            self.view.setYRange(lo-pad,hi+pad,padding=0)
         if self.t:
-            right=self.t[-1]; self.plot.setXRange(max(0,right-self.window_s),right,padding=0)
+            right=self.t[-1]; self.view.setXRange(max(0,right-self.window_s),right,padding=0)
         self._draw_cursors()
+
+    def _style_legend(self):
+        palette = theme.tokens(theme.current_theme)
+        color = pg.mkColor(palette["surface"])
+        color.setAlpha(224)
+        self.legend.setBrush(pg.mkBrush(color))
+        self.legend.setLabelTextColor(palette["text"])
 
     def _remove_overlays(self):
         for line in self.overlay_lines:
-            try:self.plot.removeItem(line)
+            try:self.view.removeItem(line)
             except Exception:pass
         self.overlay_lines=[]
 
@@ -374,7 +424,7 @@ class ScopePage(QWidget):
         for x, key in ((self.cursor_a, "focus"), (self.cursor_b, "danger")):
             if x is not None:
                 line=pg.InfiniteLine(pos=x,angle=90,movable=False,pen=pg.mkPen(t[key],width=1))
-                self.plot.addItem(line,ignoreBounds=True); self.overlay_lines.append(line)
+                self.view.addItem(line,ignoreBounds=True); self.overlay_lines.append(line)
 
     def _nearest_index(self,seq,target):
         return min(range(len(seq)),key=lambda i:abs(seq[i]-target)) if seq else None
@@ -398,12 +448,12 @@ class ScopePage(QWidget):
 
     def _mouse_moved(self,pos):
         if not self.plot.sceneBoundingRect().contains(pos): return
-        point=self.plot.plotItem.vb.mapSceneToView(pos)
+        point=self.view.mapSceneToView(pos)
         self._update_probe(float(point.x()))
 
     def _mouse_clicked(self,ev):
         if ev.button()!=Qt.MouseButton.LeftButton:return
-        point=self.plot.plotItem.vb.mapSceneToView(ev.scenePos()); x=float(point.x())
+        point=self.view.mapSceneToView(ev.scenePos()); x=float(point.x())
         if self.cursor_a is None:self.cursor_a=x
         elif self.cursor_b is None:self.cursor_b=x
         else:self.cursor_a=x; self.cursor_b=None
@@ -417,7 +467,7 @@ class ScopePage(QWidget):
 
     def follow_latest(self):
         if self.t:
-            right=self.t[-1]; self.plot.setXRange(max(0,right-self.window_s),right,padding=0)
+            right=self.t[-1]; self.view.setXRange(max(0,right-self.window_s),right,padding=0)
 
     def local_view(self):
         vals=[]
@@ -425,7 +475,7 @@ class ScopePage(QWidget):
             _,ys=self._times_values(k); vals.extend(ys[-400:])
         if vals:
             lo=min(vals); hi=max(vals); pad=max(.1,(hi-lo)*.08)
-            self.plot.setYRange(lo-pad,hi+pad,padding=0)
+            self.view.setYRange(lo-pad,hi+pad,padding=0)
 
     def reset_view(self):
         self.plot.enableAutoRange(axis=pg.ViewBox.YAxis)

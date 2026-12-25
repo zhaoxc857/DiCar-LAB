@@ -7,23 +7,27 @@
 
 ![license](https://img.shields.io/badge/license-MIT-blue) ![python](https://img.shields.io/badge/python-3.10%2B-green) ![gui](https://img.shields.io/badge/GUI-PySide6-orange)
 
+![DiCAR LAB v1.17.0 的内置仿真车总览，实线显示转速反馈，虚线显示目标转速](docs/overview-v1.17.png)
+
 ---
 
 ## 下载桌面版
 
-Windows 10/11 x64 用户可直接从 [GitHub Releases](https://github.com/zhaoxc857/DiCar-LAB/releases) 下载。桌面版已经包含 Python 与运行依赖，无需安装 Python、PySide6 或开发工具。两种形态任选其一：
+Windows 10/11 x64 用户可从 [GitHub Releases](https://github.com/zhaoxc857/DiCar-LAB/releases) 下载已发布版本。以下文件名以 v1.17.0 为例，线上版本以发布页为准。桌面版已包含运行依赖。
 
-- **单文件版**（推荐）：下载 `DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe`，它是一个独立的 exe，放到任意位置双击即用，无需解压。启动时程序会先自解压，首次窗口弹出约需 2~3 秒，属正常现象。
-- **便携文件夹版**：下载 `DiCAR-LAB-v1.15.0-Windows-x64.zip`，完整解压（不要直接在压缩包内运行）后双击其中的 `DiCAR LAB.exe`。
+- **单文件版** `DiCAR-LAB-v1.17.0-Windows-x64-onefile.exe` 双击即用，启动时会先自解压。
+- **便携文件夹版** `DiCAR-LAB-v1.17.0-Windows-x64.zip` 完整解压后双击其中的 `DiCAR LAB.exe`。
 
 第一次使用先在顶部把「连接方式」选为「仿真」，再点「连接」。确认界面与示波器正常后，再连接真实车辆。
+
+按 **Ctrl+K** 搜索页面名称或说明，按回车打开匹配页，按 Esc 清空搜索。总览可切换通道和 5、10、30 秒时间窗，悬停查看采样值。实线为所选通道，虚线为对应的目标值或另一侧车轮。超过一秒没有更新的读数显示为 `--`。旧设备不带序号时，缺帧率也显示为 `--`。
 
 打包版的用户数据（参数方案、实验历史、波形导出、自定义环、日志）统一保存在 `%LOCALAPPDATA%\DiCAR LAB\`，升级或更换程序位置不会丢失；启动检查中会显示该目录路径。
 
 可在 Release 页同时下载对应 `SHA256SUMS-*.txt`，在 PowerShell 中校验文件：
 
 ```powershell
-Get-FileHash .\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe -Algorithm SHA256
+Get-FileHash .\DiCAR-LAB-v1.17.0-Windows-x64-onefile.exe -Algorithm SHA256
 ```
 
 输出应与校验文件中对应记录一致。
@@ -31,14 +35,14 @@ Get-FileHash .\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe -Algorithm SHA256
 ## ✨ 功能特性
 
 - **实时调试**
-  - 总览：车速、RPM、航向角、角速度、电池、转向输出关键量一屏掌握
+  - 总览可查看车速、转速、航向角、角速度、电池电压、转向输出和遥测状态。STM32F103 巡线车显示轮速计数、灰度、巡线误差和 PWM。
   - 中文示波器：中文曲线名 + 协议 key 辅助；工作组一键选通道（速度 / 航向 / 角速度 / 电源 / 电机 / 循迹）；A/B 双游标测 Δt、鼠标探针、冻结、时间窗、局部/全范围 Y 轴
   - Speed Lab / Heading Lab：速度环、航向外环 + 角速度内环在线整定，误差曲线单独放大
   - 自定义环：任意 PID 环字段映射，支持普通 / 专家两种模式
 - **车辆实验**：阶跃分析 + 本地规则调参建议、自动扫参、系统辨识（FOPDT 拟合 → IMC / ZN 增益）、可选的 DeepSeek AI 调参助手（见「AI 调参助手与隐私」）、电源 ADC 监控、单电机实验、多电机一致性 / IMU 零偏检查
 - **参数与赛道**：统一读写 MCU 参数、参数方案保存/恢复、赛道工程（圈速 + Corner Analyzer 入弯/出弯/弯道耗时分析）、实验档案与曲线比较
-- **可靠参数同步**：发送缓冲区、同 key 合并、`seq` 序号、ACK `ok/error`、超时重试、回读校验、断线保留待发送
-- **多种连接**：仿真 / 串口 / 蓝牙串口 / BLE GATT / TCP
+- **可靠参数同步** 支持连续修改合并、ACK 序号和回读校验、超时重试。进入「全部参数」可按名称或 key 搜索，勾选「仅看未确认」定位待处理项。双击数值编辑后，选中可见行下发。「读取全部」仍读取所有参数。断开已建立的连接会清空该会话的缓存和队列。
+- **多种连接** 支持仿真、串口、蓝牙串口、BLE GATT、TCP 和实验性 [SLCAN 桥](docs/CAN_接入设计.md)。
 - **工具**：系统诊断、协议监视器（TX/RX 原始报文）、MSP（MSPM0 / MSP430）接入帮助
 
 ## 🚗 支持的车型
@@ -93,7 +97,11 @@ python main.py
 | PC → MCU | `CMD` 指令 | `{"type":"CMD","key":"target_rpm","value":500}` |
 | MCU → PC | `ACK` 确认 | `{"type":"ACK","key":"speed_kp","value":0.9,"seq":12,"ok":true}` |
 
-完整协议与可靠参数同步实现要点见 [`CAR_LAB/docs/MCU_to_PC_通信协议与可靠参数同步开发手册_v1.3.1.md`](CAR_LAB/docs/MCU_to_PC_通信协议与可靠参数同步开发手册_v1.3.1.md)。
+连接后上位机发送一次 HELLO。设备支持 [DCTP v1.4](CAR_LAB/docs/DCTP_v1.4.md) 时，「系统诊断」可查看车型、固件、采样频率、丢帧、重复和乱序，并可导出默认使用仿真的 YAML 车型草稿。旧固件无需响应 HELLO，仍可使用 [v1.3.1 基础协议](CAR_LAB/docs/MCU_to_PC_通信协议与可靠参数同步开发手册_v1.3.1.md)。
+
+### 实验档案
+
+在「参数与赛道 → 实验档案」中按 Ctrl 多选记录，点击「导出所选 ZIP」，或用「导出全部 ZIP」备份所有页。ZIP 包含参数、指标、采样、时间和备注，分享前请检查内容。「导入 ZIP」只新增不同的记录，不下发参数。单条记录上限为 2 MiB，每个档案解压后上限为 128 MiB，超过时可分批导出。新建大样本会自动无损压缩，旧记录按原格式读取。旧版程序无法解码新压缩样本，降级前可先导出 CSV。
 
 ### STM32F103 + HC-05 快速连接
 
@@ -148,17 +156,20 @@ v1.8.0 已接入真实无线烧录：固件烧录页通过内置 stm32flash 与 
 ## 开发与构建
 
 ```powershell
-# 运行测试
-.\CAR_LAB\.venv\Scripts\python.exe -m unittest discover -s tests -v
+# 在一次性目录中运行测试，结束后清理临时数据
+.\CAR_LAB\.venv\Scripts\python.exe -B tools\run_tests.py -v
+.\CAR_LAB\.venv\Scripts\ruff.exe check . --no-cache
 
-# 生成 release\DiCAR-LAB-v1.15.0-Windows-x64.zip
+# 生成 release\DiCAR-LAB-v1.17.0-Windows-x64.zip
 .\build_portable_windows.bat
 
-# 生成 release\DiCAR-LAB-v1.15.0-Windows-x64-onefile.exe（单文件版）
+# 生成 release\DiCAR-LAB-v1.17.0-Windows-x64-onefile.exe（单文件版）
 .\build_onefile_windows.ps1
 ```
 
-GitHub Actions 会在 pull request 与 main 分支更新时执行测试和 Windows 构建；推送 `v*` 标签时会把便携 ZIP、单文件 exe 与各自的 `SHA256SUMS` 校验文件发布到 GitHub Releases。
+测试入口隔离 Qt 设置、数据库、日志及编译输出。安装 GCC 后可执行 STM32 和 CAN 桥的 C 主机测试。设置 `DICAR_PACKAGE_TEST=1` 可在 Windows 上额外验证 PyInstaller 便携版，测试结束即清理打包目录。
+
+GitHub Actions 会在 pull request 与 main 分支更新时执行测试和 Windows 构建。推送 `v*` 标签时会把便携 ZIP、单文件 exe 与各自的 `SHA256SUMS` 校验文件发布到 GitHub Releases。
 
 ## 🤝 贡献
 

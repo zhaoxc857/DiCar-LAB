@@ -16,11 +16,12 @@ DiCAR LAB · 开发者速查卡
   python main.py
 
 运行测试：
-  CAR_LAB\.venv\Scripts\python.exe -m unittest discover -s tests -v
+  CAR_LAB\.venv\Scripts\python.exe -B tools\run_tests.py -v
+  此命令隔离测试数据，退出时清理本轮临时文件。GCC 可用时自动验证参考固件和 CAN 桥。
 
 Windows 打包桌面版：
   双击 build_portable_windows.bat
-  生成 release\DiCAR-LAB-v1.15.0-Windows-x64.zip 与 SHA256SUMS-v1.15.0.txt
+  生成 release\DiCAR-LAB-v1.17.0-Windows-x64.zip 与 SHA256SUMS-v1.17.0.txt
 
 发布给普通用户时只需：
   发布 ZIP 与 SHA256SUMS.txt；用户解压后运行 DiCAR LAB.exe。
